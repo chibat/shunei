@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "shunei",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-22",
+  "assets": {
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "shunei",
+      "database_id": "4e9883d1-e233-4458-a199-f6d9c48ccb8e",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

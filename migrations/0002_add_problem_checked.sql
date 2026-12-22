@@ -1,0 +1,2 @@
+ALTER TABLE problems
+ADD COLUMN checked INTEGER NOT NULL DEFAULT 0 CHECK (checked IN (0, 1));
