@@ -143,6 +143,14 @@ export default function App() {
     setShowAnswer(false);
   }
 
+  function advancePractice() {
+    if (showAnswer()) {
+      moveToNext();
+    } else {
+      setShowAnswer(true);
+    }
+  }
+
   function startEditing(problem: Problem) {
     setEditingId(problem.id);
     setDraft({
@@ -259,11 +267,7 @@ export default function App() {
       switch (event.key.toLowerCase()) {
         case "j":
           event.preventDefault();
-          setShowAnswer((visible) => !visible);
-          break;
-        case "l":
-          event.preventDefault();
-          moveToNext();
+          advancePractice();
           break;
         case "n": {
           const problem = currentProblem();
@@ -482,16 +486,13 @@ export default function App() {
                   </Show>
                   <div class="card-actions">
                     <button
-                      class="button button-secondary"
+                      class="button button-primary"
                       aria-keyshortcuts="J"
-                      onClick={() => setShowAnswer((visible) => !visible)}
+                      onClick={advancePractice}
                     >
-                      {showAnswer() ? "答えを隠す" : "答えを見る"}
+                      {showAnswer() ? "次の問題へ" : "答えを見る"}
                       <kbd>J</kbd>
-                      <span class="button-arrow">{showAnswer() ? "↗" : "↓"}</span>
-                    </button>
-                    <button class="button button-primary" aria-keyshortcuts="L" onClick={moveToNext}>
-                      次の問題へ <kbd>L</kbd> <span class="button-arrow">→</span>
+                      <span class="button-arrow">{showAnswer() ? "→" : "↓"}</span>
                     </button>
                   </div>
                 </article>
