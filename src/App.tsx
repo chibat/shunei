@@ -156,7 +156,32 @@ export function App(handle: Handle) {
     showAnswer = false;
   }
 
+  function stopSpeech() {
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  }
+
+  function speakAnswer() {
+    const answer = currentProblem()?.english;
+    if (!answer) return;
+    if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
+      error = "このブラウザは音声読み上げに対応していません。";
+      handle.update();
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(answer);
+    utterance.lang = "en-US";
+    utterance.onerror = (event) => {
+      if (event.error === "canceled" || event.error === "interrupted") return;
+      error = "音声を再生できませんでした。";
+      handle.update();
+    };
+    window.speechSynthesis.speak(utterance);
+  }
+
   function advancePractice() {
+    stopSpeech();
     if (showAnswer) {
       moveToNext();
     } else {
@@ -241,6 +266,7 @@ export function App(handle: Handle) {
     if (uncheckedOnly && checked) {
       const visibleAfterUpdate = optimisticProblems.filter((item) => !item.checked);
       currentIndex = Math.min(previousIndex, Math.max(0, visibleAfterUpdate.length - 1));
+      stopSpeech();
       showAnswer = false;
     }
     handle.update();
@@ -264,6 +290,7 @@ export function App(handle: Handle) {
   }
 
   function changeTab(nextTab: Tab) {
+    stopSpeech();
     tab = nextTab;
     error = "";
     notice = "";
@@ -293,6 +320,11 @@ export function App(handle: Handle) {
         event.preventDefault();
         advancePractice();
         break;
+      case "h":
+        if (!showAnswer || !currentProblem()) return;
+        event.preventDefault();
+        speakAnswer();
+        break;
       case "n": {
         const problem = currentProblem();
         if (!showAnswer || !problem || savingCheckId === problem.id) return;
@@ -307,6 +339,7 @@ export function App(handle: Handle) {
     window.addEventListener("keydown", handleKeyDown);
     handle.signal.addEventListener("abort", () => {
       window.removeEventListener("keydown", handleKeyDown);
+      stopSpeech();
     }, { once: true });
     void loadProblems();
   });
@@ -503,6 +536,7 @@ export function App(handle: Handle) {
                       checked={uncheckedOnly}
                       mix={on("change", (event) => {
                         uncheckedOnly = event.currentTarget.checked;
+                        stopSpeech();
                         currentIndex = 0;
                         showAnswer = false;
                         handle.update();
@@ -532,7 +566,19 @@ export function App(handle: Handle) {
                   {showAnswer ? (
                     <>
                       <span class="answer-label">SUGGESTED ANSWER</span>
-                      <p>{currentProblem()?.english}</p>
+                      <div class="answer-content">
+                        <p>{currentProblem()?.english}</p>
+                        <button
+                          type="button"
+                          class="speech-button"
+                          aria-keyshortcuts="H"
+                          aria-label="英語の答えを音声で再生"
+                          title="英語の答えを音声で再生"
+                          mix={on("click", speakAnswer)}
+                        >
+                          <span aria-hidden="true">▶</span> 読み上げ <kbd>H</kbd>
+                        </button>
+                      </div>
                     </>
                   ) : (
                     <span class="answer-placeholder"><span />答えはまだ表示されていません</span>
