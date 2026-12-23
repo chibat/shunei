@@ -13,6 +13,8 @@ type Problem = {
 type ProblemDraft = Pick<Problem, "japanese" | "english">;
 type Tab = "practice" | "manage";
 
+const CURRENT_PROBLEM_STORAGE_KEY = "shunei.currentProblemId";
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
@@ -41,6 +43,7 @@ export function App(handle: Handle) {
   let problems: Problem[] = [];
   let tab: Tab = "practice";
   let currentIndex = 0;
+  let hasRestoredCurrentProblem = false;
   let showAnswer = false;
   let draft: ProblemDraft = { japanese: "", english: "" };
   let editingId: number | null = null;
@@ -60,6 +63,31 @@ export function App(handle: Handle) {
     return filteredProblems()[currentIndex];
   }
 
+  function readSavedCurrentProblemId(): number | null {
+    try {
+      const savedId = window.localStorage.getItem(CURRENT_PROBLEM_STORAGE_KEY);
+      if (!savedId || !/^[1-9]\d*$/.test(savedId)) return null;
+      const id = Number(savedId);
+      return Number.isSafeInteger(id) ? id : null;
+    } catch {
+      error = "保存した問題を読み込めませんでした。";
+      return null;
+    }
+  }
+
+  function saveCurrentProblem() {
+    try {
+      const problem = currentProblem();
+      if (problem) {
+        window.localStorage.setItem(CURRENT_PROBLEM_STORAGE_KEY, String(problem.id));
+      } else {
+        window.localStorage.removeItem(CURRENT_PROBLEM_STORAGE_KEY);
+      }
+    } catch {
+      error = "現在の問題を保存できませんでした。";
+    }
+  }
+
   async function loadProblems(): Promise<Problem[] | null> {
     loading = true;
     handle.update();
@@ -67,6 +95,13 @@ export function App(handle: Handle) {
       const loaded = await request<Problem[]>("/api/problems");
       problems = loaded;
       error = "";
+      if (!hasRestoredCurrentProblem) {
+        const savedId = readSavedCurrentProblemId();
+        const savedIndex = filteredProblems().findIndex((problem) => problem.id === savedId);
+        currentIndex = savedIndex >= 0 ? savedIndex : 0;
+        hasRestoredCurrentProblem = true;
+        saveCurrentProblem();
+      }
       return loaded;
     } catch (caught) {
       error = caught instanceof Error ? caught.message : "問題を読み込めませんでした。";
@@ -137,6 +172,7 @@ export function App(handle: Handle) {
       }
       currentIndex = 0;
       showAnswer = false;
+      saveCurrentProblem();
       notice = `${result.imported} 件の問題をインポートしました。`;
     } catch (caught) {
       error = caught instanceof Error ? caught.message : "問題データをインポートできませんでした。";
@@ -150,10 +186,12 @@ export function App(handle: Handle) {
     const visible = filteredProblems();
     if (visible.length < 2) {
       showAnswer = false;
+      saveCurrentProblem();
       return;
     }
     currentIndex = (currentIndex + 1) % visible.length;
     showAnswer = false;
+    saveCurrentProblem();
   }
 
   function stopSpeech() {
@@ -226,6 +264,7 @@ export function App(handle: Handle) {
       const visible = latest.filter((problem) => !uncheckedOnly || !problem.checked);
       currentIndex = Math.max(0, visible.findIndex((problem) => problem.id === saved.id));
       showAnswer = false;
+      saveCurrentProblem();
       handle.update();
     } catch (caught) {
       error = caught instanceof Error ? caught.message : "問題を保存できませんでした。";
@@ -246,6 +285,7 @@ export function App(handle: Handle) {
         draft = { japanese: "", english: "" };
       }
       currentIndex = 0;
+      saveCurrentProblem();
       notice = "問題を削除しました。";
       handle.update();
     } catch (caught) {
@@ -268,6 +308,7 @@ export function App(handle: Handle) {
       currentIndex = Math.min(previousIndex, Math.max(0, visibleAfterUpdate.length - 1));
       stopSpeech();
       showAnswer = false;
+      saveCurrentProblem();
     }
     handle.update();
 
@@ -282,6 +323,7 @@ export function App(handle: Handle) {
         item.id === problem.id ? { ...item, checked: problem.checked } : item,
       );
       currentIndex = previousIndex;
+      saveCurrentProblem();
       error = caught instanceof Error ? caught.message : "チェック状態を保存できませんでした。";
     } finally {
       savingCheckId = null;
@@ -539,6 +581,7 @@ export function App(handle: Handle) {
                         stopSpeech();
                         currentIndex = 0;
                         showAnswer = false;
+                        saveCurrentProblem();
                         handle.update();
                       })}
                     />
