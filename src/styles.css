@@ -28,6 +28,8 @@ button { cursor: pointer; }
 .topbar-right { display: flex; align-items: center; gap: 20px; }
 .private-badge { display: inline-flex; align-items: center; gap: 7px; color: #768174; font-size: 9px; font-weight: 700; letter-spacing: .12em; }
 .private-badge span { width: 6px; height: 6px; border-radius: 50%; background: #83aa78; }
+.logout-link { color: #687365; font-size: 10px; text-decoration: none; }
+.logout-link:hover { color: var(--green); text-decoration: underline; }
 .avatar { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: var(--green); background: #e6ede5; font-size: 12px; font-weight: 700; }
 main { max-width: 1000px; margin: 0 auto; }
 .intro { min-height: 275px; display: flex; align-items: center; justify-content: space-between; overflow: hidden; position: relative; }
@@ -153,7 +155,7 @@ footer span:last-child { font-size: 8px; letter-spacing: .13em; }
   .practice-layout, .manage-layout { padding-top: 27px; }
 }
 @media (max-width: 440px) {
-  .private-badge { font-size: 8px; }
+  .private-badge { display: none; }
   .topbar-right { gap: 11px; }
   .intro h1 { font-size: 24px; }
   .intro-description { max-width: 265px; }

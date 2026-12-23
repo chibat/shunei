@@ -3,6 +3,10 @@
   "name": "shunei",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-12-22",
+  "vars": {
+    "CF_ACCESS_TEAM_DOMAIN": "https://chiba-dev-pages.cloudflareaccess.com",
+    "CF_ACCESS_AUD": "4f88d8a282b379d239bf19ee72ce4453b5275d36774cc1ac521b5e377131f209"
+  },
   "assets": {
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",

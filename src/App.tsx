@@ -328,6 +328,7 @@ export function App(handle: Handle) {
         </a>
         <div class="topbar-right">
           <span class="private-badge"><span /> PRIVATE STUDY</span>
+          <a class="logout-link" href="/cdn-cgi/access/logout">ログアウト</a>
           <div class="avatar">S</div>
         </div>
       </header>

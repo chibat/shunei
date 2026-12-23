@@ -1,8 +1,10 @@
+import { createRemoteJWKSet, errors, jwtVerify } from "jose";
+
 interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
-  BASIC_AUTH_USERNAME: string;
-  BASIC_AUTH_PASSWORD: string;
+  CF_ACCESS_TEAM_DOMAIN?: string;
+  CF_ACCESS_AUD?: string;
 }
 
 interface ProblemRow {
@@ -27,6 +29,7 @@ interface ImportedProblem extends ProblemInput {
 }
 
 const MAX_IMPORTED_PROBLEMS = 5000;
+const remoteJwks = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
 function jsonError(message: string, status: number): Response {
   return Response.json({ error: message }, { status });
@@ -36,44 +39,90 @@ function toProblem(row: ProblemRow): Problem {
   return { ...row, checked: row.checked === 1 };
 }
 
-function unauthorized(): Response {
-  return new Response("認証が必要です。", {
-    status: 401,
-    headers: {
-      "WWW-Authenticate": 'Basic realm="Sentence Practice", charset="UTF-8"',
-    },
-  });
+function accessIssuer(teamDomain: string): string | null {
+  try {
+    const url = new URL(teamDomain);
+    if (
+      url.protocol !== "https:" ||
+      !url.hostname.endsWith(".cloudflareaccess.com") ||
+      url.pathname !== "/" ||
+      url.search ||
+      url.hash
+    ) {
+      return null;
+    }
+    return url.origin;
+  } catch {
+    return null;
+  }
 }
 
-async function matchesCredentials(
-  authorization: string | null,
-  username: string,
-  password: string,
-): Promise<boolean> {
-  if (!authorization?.startsWith("Basic ")) return false;
+function getRemoteJwks(issuer: string) {
+  let jwks = remoteJwks.get(issuer);
+  if (!jwks) {
+    jwks = createRemoteJWKSet(new URL("/cdn-cgi/access/certs", issuer));
+    remoteJwks.set(issuer, jwks);
+  }
+  return jwks;
+}
 
-  let provided: string;
+function isLoopbackRequest(request: Request): boolean {
+  const hostname = new URL(request.url).hostname;
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+}
+
+async function authenticateAccess(request: Request, env: Env): Promise<string | Response> {
+  if (!env.CF_ACCESS_TEAM_DOMAIN || !env.CF_ACCESS_AUD) {
+    return new Response("Cloudflare Access の設定がありません。", { status: 503 });
+  }
+
+  const issuer = accessIssuer(env.CF_ACCESS_TEAM_DOMAIN);
+  if (!issuer) {
+    return new Response("Cloudflare Access のチームドメイン設定が不正です。", { status: 503 });
+  }
+
+  const token = request.headers.get("Cf-Access-Jwt-Assertion");
+  if (!token) {
+    return new Response("Cloudflare Access による認証が必要です。", { status: 403 });
+  }
+
   try {
-    provided = new TextDecoder().decode(
-      Uint8Array.from(atob(authorization.slice(6)), (character) => character.charCodeAt(0)),
-    );
-  } catch {
-    return false;
-  }
+    const { payload } = await jwtVerify(token, getRemoteJwks(issuer), {
+      issuer,
+      audience: env.CF_ACCESS_AUD,
+    });
+    if (typeof payload.email !== "string" || payload.email.trim().length === 0) {
+      console.warn("Cloudflare Access JWT does not contain an email claim.");
+      return new Response("認証情報からメールアドレスを取得できません。", { status: 403 });
+    }
 
-  const expected = `${username}:${password}`;
-  const [providedDigest, expectedDigest] = await Promise.all(
-    [provided, expected].map((value) =>
-      crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)),
-    ),
-  );
-  const providedBytes = new Uint8Array(providedDigest);
-  const expectedBytes = new Uint8Array(expectedDigest);
-  let difference = 0;
-  for (let index = 0; index < providedBytes.length; index += 1) {
-    difference |= providedBytes[index] ^ expectedBytes[index];
+    const email = payload.email.trim().toLowerCase();
+    console.info("Cloudflare Access authenticated.", { email });
+    return email;
+  } catch (caught) {
+    if (caught instanceof errors.JOSEError) {
+      if (caught.code === "ERR_JWKS_TIMEOUT") {
+        console.error("Cloudflare Access signing-key request timed out.");
+        return new Response("認証サービスがタイムアウトしました。", { status: 503 });
+      }
+      console.warn("Cloudflare Access JWT rejected.", caught.code);
+      return new Response("Cloudflare Access による認証が必要です。", { status: 403 });
+    }
+
+    console.error(
+      "Cloudflare Access signing-key verification failed.",
+      caught instanceof Error ? caught.message : "Unknown verification error",
+    );
+    return new Response("認証サービスを利用できません。", { status: 503 });
   }
-  return difference === 0;
+}
+
+async function hashEmail(email: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(email.trim().toLowerCase()),
+  );
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function parseProblemInput(body: unknown): ProblemInput | null {
@@ -170,8 +219,14 @@ async function readProblemInput(request: Request): Promise<ProblemInput | null> 
   return parseProblemInput(await request.json().catch(() => null));
 }
 
-async function handleApi(request: Request, env: Env): Promise<Response> {
+async function handleApi(request: Request, env: Env, emailHash: string): Promise<Response> {
   const { pathname } = new URL(request.url);
+
+  await env.DB.prepare(
+    "UPDATE problems SET user_email_hash = ? WHERE user_email_hash IS NULL",
+  )
+    .bind(emailHash)
+    .run();
 
   if (pathname === "/api/problems/import") {
     if (request.method !== "POST") {
@@ -184,14 +239,15 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     }
 
     await env.DB.batch([
-      env.DB.prepare("DELETE FROM problems"),
+      env.DB.prepare("DELETE FROM problems WHERE user_email_hash = ?").bind(emailHash),
       env.DB.prepare(
-        `INSERT INTO problems (japanese, english, checked)
-         SELECT json_extract(value, '$.japanese'),
+        `INSERT INTO problems (user_email_hash, japanese, english, checked)
+         SELECT ?,
+                json_extract(value, '$.japanese'),
                 json_extract(value, '$.english'),
                 json_extract(value, '$.checked')
          FROM json_each(?)`,
-      ).bind(JSON.stringify(imported)),
+      ).bind(emailHash, JSON.stringify(imported)),
     ]);
     return Response.json({ imported: imported.length });
   }
@@ -203,8 +259,9 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
 
     if (request.method === "GET") {
       const { results } = await env.DB.prepare(
-        "SELECT id, japanese, english, created_at, checked FROM problems ORDER BY id ASC",
-      ).all<ProblemRow>();
+        `SELECT id, japanese, english, created_at, checked
+         FROM problems WHERE user_email_hash = ? ORDER BY id ASC`,
+      ).bind(emailHash).all<ProblemRow>();
       return Response.json(results.map(toProblem));
     }
 
@@ -212,14 +269,15 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     if (!input) return jsonError("日本語・英語は必須です。入力内容も確認してください。", 400);
 
     const result = await env.DB.prepare(
-      "INSERT INTO problems (japanese, english) VALUES (?, ?)",
+      "INSERT INTO problems (user_email_hash, japanese, english) VALUES (?, ?, ?)",
     )
-      .bind(input.japanese, input.english)
+      .bind(emailHash, input.japanese, input.english)
       .run();
     const problem = await env.DB.prepare(
-      "SELECT id, japanese, english, created_at, checked FROM problems WHERE id = ?",
+      `SELECT id, japanese, english, created_at, checked
+       FROM problems WHERE id = ? AND user_email_hash = ?`,
     )
-      .bind(result.meta.last_row_id)
+      .bind(result.meta.last_row_id, emailHash)
       .first<ProblemRow>();
     if (!problem) return jsonError("登録した問題を取得できませんでした。", 500);
     return Response.json(toProblem(problem), { status: 201 });
@@ -241,15 +299,18 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       return jsonError("チェック状態が不正です。", 400);
     }
 
-    const result = await env.DB.prepare("UPDATE problems SET checked = ? WHERE id = ?")
-      .bind(checked ? 1 : 0, id)
+    const result = await env.DB.prepare(
+      "UPDATE problems SET checked = ? WHERE id = ? AND user_email_hash = ?",
+    )
+      .bind(checked ? 1 : 0, id, emailHash)
       .run();
     if (result.meta.changes === 0) return jsonError("問題が見つかりません。", 404);
 
     const problem = await env.DB.prepare(
-      "SELECT id, japanese, english, created_at, checked FROM problems WHERE id = ?",
+      `SELECT id, japanese, english, created_at, checked
+       FROM problems WHERE id = ? AND user_email_hash = ?`,
     )
-      .bind(id)
+      .bind(id, emailHash)
       .first<ProblemRow>();
     if (!problem) return jsonError("更新した問題を取得できませんでした。", 500);
     return Response.json(toProblem(problem));
@@ -260,23 +321,27 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     if (!input) return jsonError("日本語・英語は必須です。入力内容も確認してください。", 400);
 
     const result = await env.DB.prepare(
-      "UPDATE problems SET japanese = ?, english = ? WHERE id = ?",
+      `UPDATE problems SET japanese = ?, english = ?
+       WHERE id = ? AND user_email_hash = ?`,
     )
-      .bind(input.japanese, input.english, id)
+      .bind(input.japanese, input.english, id, emailHash)
       .run();
     if (result.meta.changes === 0) return jsonError("問題が見つかりません。", 404);
 
     const problem = await env.DB.prepare(
-      "SELECT id, japanese, english, created_at, checked FROM problems WHERE id = ?",
+      `SELECT id, japanese, english, created_at, checked
+       FROM problems WHERE id = ? AND user_email_hash = ?`,
     )
-      .bind(id)
+      .bind(id, emailHash)
       .first<ProblemRow>();
     if (!problem) return jsonError("更新した問題を取得できませんでした。", 500);
     return Response.json(toProblem(problem));
   }
 
   if (request.method === "DELETE") {
-    const result = await env.DB.prepare("DELETE FROM problems WHERE id = ?").bind(id).run();
+    const result = await env.DB.prepare(
+      "DELETE FROM problems WHERE id = ? AND user_email_hash = ?",
+    ).bind(id, emailHash).run();
     if (result.meta.changes === 0) return jsonError("問題が見つかりません。", 404);
     return new Response(null, { status: 204 });
   }
@@ -286,22 +351,19 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const { BASIC_AUTH_USERNAME, BASIC_AUTH_PASSWORD } = env;
-    if (!BASIC_AUTH_USERNAME || !BASIC_AUTH_PASSWORD) {
-      return new Response("Basic 認証の環境変数が設定されていません。", { status: 503 });
-    }
-    if (
-      !(await matchesCredentials(
-        request.headers.get("Authorization"),
-        BASIC_AUTH_USERNAME,
-        BASIC_AUTH_PASSWORD,
-      ))
-    ) {
-      return unauthorized();
+    let email: string;
+    if (import.meta.env.DEV && isLoopbackRequest(request)) {
+      email = "local-development";
+    } else {
+      const authenticationResult = await authenticateAccess(request, env);
+      if (authenticationResult instanceof Response) return authenticationResult;
+      email = authenticationResult;
     }
 
     const { pathname } = new URL(request.url);
-    if (pathname.startsWith("/api/")) return handleApi(request, env);
+    if (pathname.startsWith("/api/")) {
+      return handleApi(request, env, await hashEmail(email));
+    }
     return env.ASSETS.fetch(request);
   },
 } satisfies ExportedHandler<Env>;
