@@ -44,6 +44,7 @@ export function App(handle: Handle) {
   let tab: Tab = "practice";
   let currentIndex = 0;
   let hasRestoredCurrentProblem = false;
+  let reverseMode = false;
   let showAnswer = false;
   let draft: ProblemDraft = { japanese: "", english: "" };
   let editingId: number | null = null;
@@ -218,6 +219,29 @@ export function App(handle: Handle) {
     window.speechSynthesis.speak(utterance);
   }
 
+  function renderSpeechButton() {
+    return (
+      <button
+        type="button"
+        class="speech-button"
+        aria-keyshortcuts="H"
+        aria-label="英文を音声で再生"
+        title="英文を音声で再生"
+        mix={on("click", speakAnswer)}
+      >
+        <span aria-hidden="true">▶</span> 読み上げ <kbd>H</kbd>
+      </button>
+    );
+  }
+
+  function setReverseMode(enabled: boolean) {
+    if (reverseMode === enabled) return;
+    stopSpeech();
+    reverseMode = enabled;
+    showAnswer = false;
+    handle.update();
+  }
+
   function advancePractice() {
     stopSpeech();
     if (showAnswer) {
@@ -363,7 +387,7 @@ export function App(handle: Handle) {
         advancePractice();
         break;
       case "h":
-        if (!showAnswer || !currentProblem()) return;
+        if ((!reverseMode && !showAnswer) || !currentProblem()) return;
         event.preventDefault();
         speakAnswer();
         break;
@@ -572,6 +596,25 @@ export function App(handle: Handle) {
               </div>
               {problems.length > 0 && (
                 <div class="practice-controls">
+                  <div class="direction-control" role="group" aria-label="出題方向">
+                    <span>出題方向</span>
+                    <button
+                      type="button"
+                      class={!reverseMode ? "direction-option active" : "direction-option"}
+                      aria-pressed={!reverseMode}
+                      mix={on("click", () => setReverseMode(false))}
+                    >
+                      日 → 英
+                    </button>
+                    <button
+                      type="button"
+                      class={reverseMode ? "direction-option active" : "direction-option"}
+                      aria-pressed={reverseMode}
+                      mix={on("click", () => setReverseMode(true))}
+                    >
+                      英 → 日
+                    </button>
+                  </div>
                   <label class="unchecked-filter">
                     <input
                       type="checkbox"
@@ -602,25 +645,25 @@ export function App(handle: Handle) {
                   </span>
                 </div>
                 <div class="question-content">
-                  <p class="japanese-sentence">{currentProblem()?.japanese}</p>
-                  <p class="prompt-hint">この文を英語にしてみましょう。</p>
+                  {reverseMode ? (
+                    <div class="answer-content">
+                      <p class="english-sentence">{currentProblem()?.english}</p>
+                      {renderSpeechButton()}
+                    </div>
+                  ) : (
+                    <p class="japanese-sentence">{currentProblem()?.japanese}</p>
+                  )}
+                  <p class="prompt-hint">
+                    {reverseMode ? "この英文の意味を日本語で考えてみましょう。" : "この文を英語にしてみましょう。"}
+                  </p>
                 </div>
                 <div class={showAnswer ? "answer-panel revealed" : "answer-panel"}>
                   {showAnswer ? (
                     <>
-                      <span class="answer-label">SUGGESTED ANSWER</span>
+                      <span class="answer-label">{reverseMode ? "JAPANESE ANSWER" : "SUGGESTED ANSWER"}</span>
                       <div class="answer-content">
-                        <p>{currentProblem()?.english}</p>
-                        <button
-                          type="button"
-                          class="speech-button"
-                          aria-keyshortcuts="H"
-                          aria-label="英語の答えを音声で再生"
-                          title="英語の答えを音声で再生"
-                          mix={on("click", speakAnswer)}
-                        >
-                          <span aria-hidden="true">▶</span> 読み上げ <kbd>H</kbd>
-                        </button>
+                        <p>{reverseMode ? currentProblem()?.japanese : currentProblem()?.english}</p>
+                        {!reverseMode && renderSpeechButton()}
                       </div>
                     </>
                   ) : (
