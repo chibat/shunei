@@ -1,8 +1,10 @@
 # 瞬間英作文
 
-自分で登録した日本語・英語の例文で練習する SPA です。フロントエンドは Solid 2、開発・ビルドは Vite と Cloudflare Vite plugin、API は Cloudflare Worker、データ保存には D1 を使用します。書籍の問題文は含みません。
+自分で登録した日本語・英語の例文で練習する SPA です。フロントエンドは Remix 3 のクライアントルーターとコンポーネントランタイム、開発・ビルドは Vite と Cloudflare Vite plugin、API は Cloudflare Worker、データ保存には D1 を使用します。書籍の問題文は含みません。
 
 ## セットアップ
+
+Node.js 24.3 以上を使用してください。
 
 ```sh
 npm install
@@ -23,7 +25,7 @@ npx wrangler d1 migrations apply shunei --local
 npm run dev
 ```
 
-Solid 2 の SPA と Cloudflare Worker が `http://localhost:5173` で起動します。フロントエンドの変更は Vite HMR で反映されます。デプロイ用の認証情報は Cloudflare Workers secrets に登録してください。
+Remix 3 の SPA と Cloudflare Worker が `http://localhost:5173` で起動します。フロントエンドの変更は Vite HMR で反映されます。デプロイ用の認証情報は Cloudflare Workers secrets に登録してください。
 
 ```sh
 npx wrangler secret put BASIC_AUTH_USERNAME

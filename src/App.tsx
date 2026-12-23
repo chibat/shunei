@@ -1,4 +1,5 @@
-import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { on } from "remix/component";
+import type { Handle } from "remix/component";
 import "./styles.css";
 
 type Problem = {
@@ -28,40 +29,59 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export default function App() {
-  const [problems, setProblems] = createSignal<Problem[]>([]);
-  const [tab, setTab] = createSignal<Tab>("practice");
-  const [currentIndex, setCurrentIndex] = createSignal(0);
-  const [showAnswer, setShowAnswer] = createSignal(false);
-  const [draft, setDraft] = createSignal<ProblemDraft>({ japanese: "", english: "" });
-  const [editingId, setEditingId] = createSignal<number | null>(null);
-  const [uncheckedOnly, setUncheckedOnly] = createSignal(false);
-  const [savingCheckId, setSavingCheckId] = createSignal<number | null>(null);
-  const [error, setError] = createSignal("");
-  const [notice, setNotice] = createSignal("");
-  const [loading, setLoading] = createSignal(true);
-  const [exporting, setExporting] = createSignal(false);
-  const [importing, setImporting] = createSignal(false);
+export function LoadingIndicator(_handle: Handle) {
+  return () => (
+    <div class="app-shell">
+      <div class="empty-card"><span class="loader" />アプリを読み込んでいます…</div>
+    </div>
+  );
+}
+
+export function App(handle: Handle) {
+  let problems: Problem[] = [];
+  let tab: Tab = "practice";
+  let currentIndex = 0;
+  let showAnswer = false;
+  let draft: ProblemDraft = { japanese: "", english: "" };
+  let editingId: number | null = null;
+  let uncheckedOnly = false;
+  let savingCheckId: number | null = null;
+  let error = "";
+  let notice = "";
+  let loading = true;
+  let exporting = false;
+  let importing = false;
+
+  function filteredProblems() {
+    return problems.filter((problem) => !uncheckedOnly || !problem.checked);
+  }
+
+  function currentProblem() {
+    return filteredProblems()[currentIndex];
+  }
 
   async function loadProblems(): Promise<Problem[] | null> {
-    setLoading(true);
+    loading = true;
+    handle.update();
     try {
       const loaded = await request<Problem[]>("/api/problems");
-      setProblems(loaded);
-      setError("");
+      problems = loaded;
+      error = "";
       return loaded;
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "問題を読み込めませんでした。");
+      error = caught instanceof Error ? caught.message : "問題を読み込めませんでした。";
       return null;
     } finally {
-      setLoading(false);
+      loading = false;
+      handle.update();
     }
   }
 
   async function exportProblems() {
-    setError("");
-    setNotice("");
-    setExporting(true);
+    error = "";
+    notice = "";
+    exporting = true;
+    handle.update();
     try {
       const loaded = await request<Problem[]>("/api/problems");
       const escapeCsv = (value: string) =>
@@ -81,24 +101,24 @@ export default function App() {
       link.download = `shunei-problems-${new Date().toISOString().slice(0, 10)}.csv`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setNotice(`${loaded.length} 件の問題をエクスポートしました。`);
+      notice = `${loaded.length} 件の問題をエクスポートしました。`;
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "問題データをエクスポートできませんでした。");
+      error = caught instanceof Error ? caught.message : "問題データをエクスポートできませんでした。";
     } finally {
-      setExporting(false);
+      exporting = false;
+      handle.update();
     }
   }
 
-  async function importProblems(event: Event) {
-    const input = event.currentTarget;
-    if (!(input instanceof HTMLInputElement)) return;
+  async function importProblems(input: HTMLInputElement) {
     const file = input.files?.[0];
     input.value = "";
     if (!file) return;
 
-    setError("");
-    setNotice("");
-    setImporting(true);
+    error = "";
+    notice = "";
+    importing = true;
+    handle.update();
     try {
       const contents = await file.text();
       if (!window.confirm("現在の問題をCSVファイルの内容で置き換えます。この操作は取り消せません。続行しますか？")) {
@@ -112,181 +132,197 @@ export default function App() {
       });
       const loaded = await loadProblems();
       if (!loaded) {
-        setError("インポートは完了しましたが、一覧を再読み込みできませんでした。ページを再読み込みしてください。");
+        error = "インポートは完了しましたが、一覧を再読み込みできませんでした。ページを再読み込みしてください。";
         return;
       }
-      setCurrentIndex(0);
-      setShowAnswer(false);
-      setNotice(`${result.imported} 件の問題をインポートしました。`);
+      currentIndex = 0;
+      showAnswer = false;
+      notice = `${result.imported} 件の問題をインポートしました。`;
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "問題データをインポートできませんでした。");
+      error = caught instanceof Error ? caught.message : "問題データをインポートできませんでした。";
     } finally {
-      setImporting(false);
+      importing = false;
+      handle.update();
     }
   }
 
-  onSettled(() => {
-    void loadProblems();
-  });
-
-  const filteredProblems = createMemo(() =>
-    problems().filter((problem) => !uncheckedOnly() || !problem.checked),
-  );
-  const currentProblem = createMemo(() => filteredProblems()[currentIndex()]);
-
   function moveToNext() {
-    if (filteredProblems().length < 2) {
-      setShowAnswer(false);
+    const visible = filteredProblems();
+    if (visible.length < 2) {
+      showAnswer = false;
       return;
     }
-    setCurrentIndex((index) => (index + 1) % filteredProblems().length);
-    setShowAnswer(false);
+    currentIndex = (currentIndex + 1) % visible.length;
+    showAnswer = false;
   }
 
   function advancePractice() {
-    if (showAnswer()) {
+    if (showAnswer) {
       moveToNext();
     } else {
-      setShowAnswer(true);
+      showAnswer = true;
     }
+    handle.update();
   }
 
   function startEditing(problem: Problem) {
-    setEditingId(problem.id);
-    setDraft({
-      japanese: problem.japanese,
-      english: problem.english,
-    });
-    setNotice("");
+    editingId = problem.id;
+    draft = { japanese: problem.japanese, english: problem.english };
+    notice = "";
+    handle.update();
   }
 
   function clearForm() {
-    setEditingId(null);
-    setDraft({ japanese: "", english: "" });
+    editingId = null;
+    draft = { japanese: "", english: "" };
+    handle.update();
   }
 
   async function saveProblem(event: SubmitEvent) {
     event.preventDefault();
-    setError("");
-    setNotice("");
+    error = "";
+    notice = "";
+    handle.update();
     try {
-      const id = editingId();
+      const id = editingId;
       const saved = await request<Problem>(id ? `/api/problems/${id}` : "/api/problems", {
         method: id ? "PUT" : "POST",
-        body: JSON.stringify(draft()),
+        body: JSON.stringify(draft),
       });
       const loaded = await loadProblems();
-      const current = loaded ?? problems().map((problem) => problem.id === saved.id ? saved : problem);
+      const current = loaded ?? problems.map((problem) => problem.id === saved.id ? saved : problem);
       const includesSaved = current.some((problem) => problem.id === saved.id);
       const latest = includesSaved ? current : [...current, saved];
-      if (!loaded || !includesSaved) {
-        setProblems(latest);
-      }
-      clearForm();
-      setNotice(id ? "問題を更新しました。" : "問題を登録しました。");
-      const visible = latest.filter((problem) => !uncheckedOnly() || !problem.checked);
-      setCurrentIndex(Math.max(0, visible.findIndex((problem) => problem.id === saved.id)));
-      setShowAnswer(false);
+      if (!loaded || !includesSaved) problems = latest;
+
+      editingId = null;
+      draft = { japanese: "", english: "" };
+      notice = id ? "問題を更新しました。" : "問題を登録しました。";
+      const visible = latest.filter((problem) => !uncheckedOnly || !problem.checked);
+      currentIndex = Math.max(0, visible.findIndex((problem) => problem.id === saved.id));
+      showAnswer = false;
+      handle.update();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "問題を保存できませんでした。");
+      error = caught instanceof Error ? caught.message : "問題を保存できませんでした。";
+      handle.update();
     }
   }
 
   async function deleteProblem(problem: Problem) {
     if (!window.confirm(`「${problem.japanese}」を削除しますか？`)) return;
-    setError("");
-    setNotice("");
+    error = "";
+    notice = "";
+    handle.update();
     try {
       await request<void>(`/api/problems/${problem.id}`, { method: "DELETE" });
       await loadProblems();
-      if (editingId() === problem.id) clearForm();
-      setCurrentIndex(0);
-      setNotice("問題を削除しました。");
+      if (editingId === problem.id) {
+        editingId = null;
+        draft = { japanese: "", english: "" };
+      }
+      currentIndex = 0;
+      notice = "問題を削除しました。";
+      handle.update();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "問題を削除できませんでした。");
+      error = caught instanceof Error ? caught.message : "問題を削除できませんでした。";
+      handle.update();
     }
   }
 
   async function updateChecked(problem: Problem, checked: boolean) {
-    const previousIndex = currentIndex();
-    const optimisticProblems = problems().map((item) =>
+    const previousIndex = currentIndex;
+    const optimisticProblems = problems.map((item) =>
       item.id === problem.id ? { ...item, checked } : item,
     );
-    setProblems(optimisticProblems);
-    setSavingCheckId(problem.id);
-    setError("");
+    problems = optimisticProblems;
+    savingCheckId = problem.id;
+    error = "";
 
-    if (uncheckedOnly() && checked) {
+    if (uncheckedOnly && checked) {
       const visibleAfterUpdate = optimisticProblems.filter((item) => !item.checked);
-      setCurrentIndex(Math.min(previousIndex, Math.max(0, visibleAfterUpdate.length - 1)));
-      setShowAnswer(false);
+      currentIndex = Math.min(previousIndex, Math.max(0, visibleAfterUpdate.length - 1));
+      showAnswer = false;
     }
+    handle.update();
 
     try {
       const updated = await request<Problem>(`/api/problems/${problem.id}`, {
         method: "PATCH",
         body: JSON.stringify({ checked }),
       });
-      setProblems((items) => items.map((item) => item.id === updated.id ? updated : item));
+      problems = problems.map((item) => item.id === updated.id ? updated : item);
     } catch (caught) {
-      setProblems((items) =>
-        items.map((item) => item.id === problem.id ? { ...item, checked: problem.checked } : item),
+      problems = problems.map((item) =>
+        item.id === problem.id ? { ...item, checked: problem.checked } : item,
       );
-      setCurrentIndex(previousIndex);
-      setError(caught instanceof Error ? caught.message : "チェック状態を保存できませんでした。");
+      currentIndex = previousIndex;
+      error = caught instanceof Error ? caught.message : "チェック状態を保存できませんでした。";
     } finally {
-      setSavingCheckId(null);
+      savingCheckId = null;
+      handle.update();
     }
   }
 
   function changeTab(nextTab: Tab) {
-    setTab(nextTab);
-    setError("");
-    setNotice("");
+    tab = nextTab;
+    error = "";
+    notice = "";
+    handle.update();
   }
 
-  onSettled(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const target = event.target;
-      const isEditingText =
-        target instanceof HTMLElement &&
-        (target.isContentEditable || target.matches("input, textarea, select"));
-      if (
-        tab() !== "practice" ||
-        isEditingText ||
-        event.defaultPrevented ||
-        event.isComposing ||
-        event.repeat ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey
-      ) {
-        return;
-      }
+  function handleKeyDown(event: KeyboardEvent) {
+    const target = event.target;
+    const isEditingText =
+      target instanceof HTMLElement &&
+      (target.isContentEditable || target.matches("input, textarea, select"));
+    if (
+      tab !== "practice" ||
+      isEditingText ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.repeat ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey
+    ) {
+      return;
+    }
 
-      switch (event.key.toLowerCase()) {
-        case "j":
-          event.preventDefault();
-          advancePractice();
-          break;
-        case "n": {
-          const problem = currentProblem();
-          if (!showAnswer() || !problem || savingCheckId() === problem.id) return;
-          event.preventDefault();
-          void updateChecked(problem, !problem.checked);
-          break;
-        }
+    switch (event.key.toLowerCase()) {
+      case "j":
+        event.preventDefault();
+        advancePractice();
+        break;
+      case "n": {
+        const problem = currentProblem();
+        if (!showAnswer || !problem || savingCheckId === problem.id) return;
+        event.preventDefault();
+        void updateChecked(problem, !problem.checked);
+        break;
       }
-    };
+    }
+  }
 
+  handle.queueTask(() => {
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    handle.signal.addEventListener("abort", () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    }, { once: true });
+    void loadProblems();
   });
 
-  return (
+  return () => (
     <div class="app-shell">
       <header class="topbar">
-        <a class="brand" href="#" onClick={() => changeTab("practice")} aria-label="ホーム">
+        <a
+          class="brand"
+          href="#"
+          aria-label="ホーム"
+          mix={on("click", (event) => {
+            event.preventDefault();
+            changeTab("practice");
+          })}
+        >
           <span class="brand-mark">瞬</span>
           <span class="brand-name">瞬間英作文<span class="brand-dot">.</span></span>
         </a>
@@ -297,210 +333,257 @@ export default function App() {
       </header>
 
       <main>
-
         <nav class="tabs" aria-label="メインメニュー">
-          <button class={tab() === "practice" ? "tab active" : "tab"} onClick={() => changeTab("practice")}>
+          <button
+            type="button"
+            class={tab === "practice" ? "tab active" : "tab"}
+            mix={on("click", () => changeTab("practice"))}
+          >
             <span class="tab-icon">01</span> 練習する
           </button>
-          <button class={tab() === "manage" ? "tab active" : "tab"} onClick={() => changeTab("manage")}>
+          <button
+            type="button"
+            class={tab === "manage" ? "tab active" : "tab"}
+            mix={on("click", () => changeTab("manage"))}
+          >
             <span class="tab-icon">02</span> 問題を管理
-            <span class="tab-count">{problems().length}</span>
+            <span class="tab-count">{problems.length}</span>
           </button>
         </nav>
 
-        <Show when={error() || notice()}>
-          <div class={error() ? "feedback error" : "feedback success"} role="status">
-            <span>{error() || notice()}</span>
-            <Show when={error()}>
-              <button onClick={() => setError("")} aria-label="エラーを閉じる">×</button>
-            </Show>
+        {(error || notice) && (
+          <div class={error ? "feedback error" : "feedback success"} role="status">
+            <span>{error || notice}</span>
+            {error && (
+              <button type="button" mix={on("click", () => { error = ""; handle.update(); })} aria-label="エラーを閉じる">
+                ×
+              </button>
+            )}
           </div>
-        </Show>
+        )}
 
-        <Show
-          when={tab() === "practice"}
-          fallback={
-            <section class="manage-layout">
-              <div class="practice-heading">
-                <div>
-                  <p class="eyebrow">BUILD YOUR OWN LIBRARY</p>
-                  <h2>問題を管理</h2>
-                </div>
-                <div class="total-count"><strong>{problems().length}</strong><span>登録済み</span></div>
+        {tab === "manage" ? (
+          <section class="manage-layout">
+            <div class="practice-heading">
+              <div>
+                <p class="eyebrow">BUILD YOUR OWN LIBRARY</p>
+                <h2>問題を管理</h2>
               </div>
-              <div class="manage-grid">
-                <form class="editor-card" onSubmit={(event) => void saveProblem(event)}>
-                  <div class="editor-title">
-                    <span class="editor-icon">{editingId() ? "✎" : "+"}</span>
-                    <div><h3>{editingId() ? "問題を編集" : "新しい問題"}</h3><p>日本語と英語のペアを登録</p></div>
+              <div class="total-count"><strong>{problems.length}</strong><span>登録済み</span></div>
+            </div>
+            <div class="manage-grid">
+              <form class="editor-card" mix={on("submit", (event) => void saveProblem(event))}>
+                <div class="editor-title">
+                  <span class="editor-icon">{editingId !== null ? "✎" : "+"}</span>
+                  <div>
+                    <h3>{editingId !== null ? "問題を編集" : "新しい問題"}</h3>
+                    <p>日本語と英語のペアを登録</p>
                   </div>
-                  <label class="field-label" for="japanese">日本語 <span>必須</span></label>
-                  <textarea
-                    id="japanese"
-                    rows={3}
-                    maxlength={1000}
-                    required
-                    placeholder="例：私は毎朝コーヒーを飲みます。"
-                    value={draft().japanese}
-                    onInput={(event) => setDraft({ ...draft(), japanese: event.currentTarget.value })}
-                  />
-                  <label class="field-label" for="english">英語 <span>必須</span></label>
-                  <textarea
-                    id="english"
-                    rows={3}
-                    maxlength={1000}
-                    required
-                    placeholder="例：I drink coffee every morning."
-                    value={draft().english}
-                    onInput={(event) => setDraft({ ...draft(), english: event.currentTarget.value })}
-                  />
-                  <div class="form-actions">
-                    <Show when={editingId() !== null}>
-                      <button type="button" class="button button-quiet" onClick={clearForm}>キャンセル</button>
-                    </Show>
-                    <button type="submit" class="button button-primary">{editingId() ? "変更を保存" : "問題を登録"} <span class="button-arrow">→</span></button>
-                  </div>
-                </form>
-
-                <div class="problem-list-card">
-                  <div class="list-heading"><div><h3>登録した問題</h3><p>編集または削除できます</p></div><span class="list-count">{problems().length}</span></div>
-                  <div class="data-tools">
-                    <button
-                      type="button"
-                      class="button button-secondary"
-                      disabled={exporting() || importing()}
-                      onClick={() => void exportProblems()}
-                    >
-                      {exporting() ? "準備中…" : "CSVをエクスポート"}
+                </div>
+                <label class="field-label" for="japanese">日本語 <span>必須</span></label>
+                <textarea
+                  id="japanese"
+                  rows={3}
+                  maxLength={1000}
+                  required
+                  placeholder="例：私は毎朝コーヒーを飲みます。"
+                  value={draft.japanese}
+                  mix={on("input", (event) => {
+                    draft = { ...draft, japanese: event.currentTarget.value };
+                    handle.update();
+                  })}
+                />
+                <label class="field-label" for="english">英語 <span>必須</span></label>
+                <textarea
+                  id="english"
+                  rows={3}
+                  maxLength={1000}
+                  required
+                  placeholder="例：I drink coffee every morning."
+                  value={draft.english}
+                  mix={on("input", (event) => {
+                    draft = { ...draft, english: event.currentTarget.value };
+                    handle.update();
+                  })}
+                />
+                <div class="form-actions">
+                  {editingId !== null && (
+                    <button type="button" class="button button-quiet" mix={on("click", clearForm)}>
+                      キャンセル
                     </button>
-                    <label class="button button-secondary import-file-button">
-                      {importing() ? "インポート中…" : "CSVをインポート"}
-                      <input
-                        class="file-input"
-                        type="file"
-                        accept=".csv,text/csv"
-                        aria-label="インポートするCSVファイル"
-                        disabled={exporting() || importing()}
-                        onChange={(event) => void importProblems(event)}
-                      />
-                    </label>
-                    <span>インポートすると現在の問題が置き換わります。</span>
-                  </div>
-                  <Show when={!loading()} fallback={<div class="list-empty">読み込み中…</div>}>
-                    <Show when={problems().length > 0} fallback={<div class="list-empty"><span>ここに登録した問題が表示されます。</span></div>}>
-                      <div class="problem-list">
-                        <For each={problems()}>
-                          {(problem, index) => (
-                            <article class={editingId() === problem.id ? "problem-row selected" : "problem-row"}>
-                              <span class="row-number">{String(index() + 1).padStart(2, "0")}</span>
-                              <div class="row-content">
-                                <p class="row-japanese">{problem.japanese}</p>
-                                <p class="row-english">{problem.english}</p>
-                              </div>
-                              <div class="row-actions">
-                                <button aria-label="問題を編集" title="編集" onClick={() => startEditing(problem)}>✎</button>
-                                <button class="delete-action" aria-label="問題を削除" title="削除" onClick={() => void deleteProblem(problem)}>×</button>
-                              </div>
-                            </article>
-                          )}
-                        </For>
-                      </div>
-                    </Show>
-                  </Show>
+                  )}
+                  <button type="submit" class="button button-primary">
+                    {editingId !== null ? "変更を保存" : "問題を登録"} <span class="button-arrow">→</span>
+                  </button>
                 </div>
+              </form>
+
+              <div class="problem-list-card">
+                <div class="list-heading">
+                  <div><h3>登録した問題</h3><p>編集または削除できます</p></div>
+                  <span class="list-count">{problems.length}</span>
+                </div>
+                <div class="data-tools">
+                  <button
+                    type="button"
+                    class="button button-secondary"
+                    disabled={exporting || importing}
+                    mix={on("click", () => void exportProblems())}
+                  >
+                    {exporting ? "準備中…" : "CSVをエクスポート"}
+                  </button>
+                  <label class="button button-secondary import-file-button">
+                    {importing ? "インポート中…" : "CSVをインポート"}
+                    <input
+                      class="file-input"
+                      type="file"
+                      accept=".csv,text/csv"
+                      aria-label="インポートするCSVファイル"
+                      disabled={exporting || importing}
+                      mix={on("change", (event) => void importProblems(event.currentTarget))}
+                    />
+                  </label>
+                  <span>インポートすると現在の問題が置き換わります。</span>
+                </div>
+                {loading ? (
+                  <div class="list-empty">読み込み中…</div>
+                ) : problems.length > 0 ? (
+                  <div class="problem-list">
+                    {problems.map((problem, index) => (
+                      <article
+                        key={problem.id}
+                        class={editingId === problem.id ? "problem-row selected" : "problem-row"}
+                      >
+                        <span class="row-number">{String(index + 1).padStart(2, "0")}</span>
+                        <div class="row-content">
+                          <p class="row-japanese">{problem.japanese}</p>
+                          <p class="row-english">{problem.english}</p>
+                        </div>
+                        <div class="row-actions">
+                          <button
+                            type="button"
+                            aria-label="問題を編集"
+                            title="編集"
+                            mix={on("click", () => startEditing(problem))}
+                          >
+                            ✎
+                          </button>
+                          <button
+                            type="button"
+                            class="delete-action"
+                            aria-label="問題を削除"
+                            title="削除"
+                            mix={on("click", () => void deleteProblem(problem))}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <div class="list-empty"><span>ここに登録した問題が表示されます。</span></div>
+                )}
               </div>
-            </section>
-          }
-        >
+            </div>
+          </section>
+        ) : (
           <section class="practice-layout">
             <div class="practice-heading">
               <div>
                 <p class="eyebrow">YOUR DAILY PRACTICE</p>
                 <h2>英作文の練習</h2>
               </div>
-              <Show when={problems().length > 0}>
+              {problems.length > 0 && (
                 <div class="practice-controls">
                   <label class="unchecked-filter">
                     <input
                       type="checkbox"
-                      checked={uncheckedOnly()}
-                      onChange={(event) => {
-                        setUncheckedOnly(event.currentTarget.checked);
-                        setCurrentIndex(0);
-                        setShowAnswer(false);
-                      }}
+                      checked={uncheckedOnly}
+                      mix={on("change", (event) => {
+                        uncheckedOnly = event.currentTarget.checked;
+                        currentIndex = 0;
+                        showAnswer = false;
+                        handle.update();
+                      })}
                     />
                     <span>未チェックのみ</span>
                   </label>
                 </div>
-              </Show>
+              )}
             </div>
 
-            <Show when={!loading()} fallback={<div class="empty-card"><span class="loader" />問題を読み込んでいます…</div>}>
-              <Show
-                when={currentProblem()}
-                fallback={
-                  <div class="empty-card">
-                    <span class="empty-icon">✳</span>
-                    <h3>{problems().length === 0 ? "問題を登録して始めましょう" : "未チェックの問題はありません"}</h3>
-                    <p>{problems().length === 0 ? "管理画面から自分の例文を追加できます。" : "チェックを外すか、未チェックフィルターを解除してください。"}</p>
-                    <Show when={problems().length === 0}>
-                      <button class="button button-primary" onClick={() => changeTab("manage")}>問題を登録する <span class="button-arrow">→</span></button>
-                    </Show>
-                  </div>
-                }
-              >
-                <article class="question-card">
-                  <div class="card-topline">
-                    <span class="card-label"><span class="label-dot" /> TRANSLATE THIS</span>
-                    <span class="question-count">{String(currentIndex() + 1).padStart(2, "0")} <i>/</i> {String(filteredProblems().length).padStart(2, "0")}</span>
-                  </div>
-                  <div class="question-content">
-                    <p class="japanese-sentence">{currentProblem()?.japanese}</p>
-                    <p class="prompt-hint">この文を英語にしてみましょう。</p>
-                  </div>
-                  <div class={showAnswer() ? "answer-panel revealed" : "answer-panel"}>
-                    <Show when={showAnswer()} fallback={<span class="answer-placeholder"><span />答えはまだ表示されていません</span>}>
+            {loading ? (
+              <div class="empty-card"><span class="loader" />問題を読み込んでいます…</div>
+            ) : currentProblem() ? (
+              <article class="question-card">
+                <div class="card-topline">
+                  <span class="card-label"><span class="label-dot" /> TRANSLATE THIS</span>
+                  <span class="question-count">
+                    {String(currentIndex + 1).padStart(2, "0")} <i>/</i> {String(filteredProblems().length).padStart(2, "0")}
+                  </span>
+                </div>
+                <div class="question-content">
+                  <p class="japanese-sentence">{currentProblem()?.japanese}</p>
+                  <p class="prompt-hint">この文を英語にしてみましょう。</p>
+                </div>
+                <div class={showAnswer ? "answer-panel revealed" : "answer-panel"}>
+                  {showAnswer ? (
+                    <>
                       <span class="answer-label">SUGGESTED ANSWER</span>
                       <p>{currentProblem()?.english}</p>
-                    </Show>
-                  </div>
-                  <Show when={showAnswer()}>
-                    <label class="answer-check">
-                      <input
-                        type="checkbox"
-                        aria-keyshortcuts="N"
-                        checked={currentProblem()?.checked ?? false}
-                        disabled={savingCheckId() === currentProblem()?.id}
-                        onChange={(event) => {
-                          const problem = currentProblem();
-                          if (problem) void updateChecked(problem, event.currentTarget.checked);
-                        }}
-                      />
-                      <span>この問題をチェック済みにする</span>
-                      <kbd>N</kbd>
-                      <Show when={savingCheckId() === currentProblem()?.id}>
-                        <span class="saving-check">保存中…</span>
-                      </Show>
-                    </label>
-                  </Show>
-                  <div class="card-actions">
-                    <button
-                      class="button button-primary"
-                      aria-keyshortcuts="J"
-                      onClick={advancePractice}
-                    >
-                      {showAnswer() ? "次の問題へ" : "答えを見る"}
-                      <kbd>J</kbd>
-                      <span class="button-arrow">{showAnswer() ? "→" : "↓"}</span>
-                    </button>
-                  </div>
-                </article>
-                <div class="practice-tip"><span class="tip-star">✳</span> まず声に出してから、答えを確認してみましょう。</div>
-              </Show>
-            </Show>
+                    </>
+                  ) : (
+                    <span class="answer-placeholder"><span />答えはまだ表示されていません</span>
+                  )}
+                </div>
+                {showAnswer && (
+                  <label class="answer-check">
+                    <input
+                      type="checkbox"
+                      aria-keyshortcuts="N"
+                      checked={currentProblem()?.checked ?? false}
+                      disabled={savingCheckId === currentProblem()?.id}
+                      mix={on("change", (event) => {
+                        const problem = currentProblem();
+                        if (problem) void updateChecked(problem, event.currentTarget.checked);
+                      })}
+                    />
+                    <span>この問題をチェック済みにする</span>
+                    <kbd>N</kbd>
+                    {savingCheckId === currentProblem()?.id && <span class="saving-check">保存中…</span>}
+                  </label>
+                )}
+                <div class="card-actions">
+                  <button
+                    type="button"
+                    class="button button-primary"
+                    aria-keyshortcuts="J"
+                    mix={on("click", advancePractice)}
+                  >
+                    {showAnswer ? "次の問題へ" : "答えを見る"}
+                    <kbd>J</kbd>
+                    <span class="button-arrow">{showAnswer ? "→" : "↓"}</span>
+                  </button>
+                </div>
+              </article>
+            ) : (
+              <div class="empty-card">
+                <span class="empty-icon">✳</span>
+                <h3>{problems.length === 0 ? "問題を登録して始めましょう" : "未チェックの問題はありません"}</h3>
+                <p>{problems.length === 0 ? "管理画面から自分の例文を追加できます。" : "チェックを外すか、未チェックフィルターを解除してください。"}</p>
+                {problems.length === 0 && (
+                  <button type="button" class="button button-primary" mix={on("click", () => changeTab("manage"))}>
+                    問題を登録する <span class="button-arrow">→</span>
+                  </button>
+                )}
+              </div>
+            )}
+            {!loading && currentProblem() && (
+              <div class="practice-tip"><span class="tip-star">✳</span> まず声に出してから、答えを確認してみましょう。</div>
+            )}
           </section>
-        </Show>
+        )}
       </main>
 
       <footer><span>一文ずつ、確かな一歩。</span><span>YOUR OWN SENTENCES, YOUR OWN PACE.</span></footer>
