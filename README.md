@@ -25,6 +25,10 @@ npm run dev
 
 Remix 3 の SPA と Cloudflare Worker が `http://localhost:5173` で起動します。フロントエンドの変更は Vite HMR で反映されます。
 
+## PWA
+
+Web App Manifestを設定しています。Service Workerは使用していないため、オフライン動作には対応しません。インストール可否や手順はブラウザーによって異なります。
+
 ## Cloudflare Access の設定
 
 メールのワンタイム PIN は Cloudflare Zero Trust の Access で認証します。
