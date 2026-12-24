@@ -14,6 +14,7 @@ type ProblemDraft = Pick<Problem, "japanese" | "english">;
 type Tab = "practice" | "manage";
 
 const CURRENT_PROBLEM_STORAGE_KEY = "shunei.currentProblemId";
+const REVERSE_MODE_STORAGE_KEY = "shunei.reverseMode";
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -43,7 +44,7 @@ export function App(handle: Handle) {
   let problems: Problem[] = [];
   let tab: Tab = "practice";
   let currentIndex = 0;
-  let hasRestoredCurrentProblem = false;
+  let hasRestoredLocalState = false;
   let reverseMode = false;
   let showAnswer = false;
   let draft: ProblemDraft = { japanese: "", english: "" };
@@ -89,6 +90,23 @@ export function App(handle: Handle) {
     }
   }
 
+  function readSavedReverseMode(): boolean {
+    try {
+      return window.localStorage.getItem(REVERSE_MODE_STORAGE_KEY) === "en-ja";
+    } catch {
+      error = "出題方向を読み込めませんでした。";
+      return false;
+    }
+  }
+
+  function saveReverseMode() {
+    try {
+      window.localStorage.setItem(REVERSE_MODE_STORAGE_KEY, reverseMode ? "en-ja" : "ja-en");
+    } catch {
+      error = "出題方向を保存できませんでした。";
+    }
+  }
+
   async function loadProblems(): Promise<Problem[] | null> {
     loading = true;
     handle.update();
@@ -96,11 +114,13 @@ export function App(handle: Handle) {
       const loaded = await request<Problem[]>("/api/problems");
       problems = loaded;
       error = "";
-      if (!hasRestoredCurrentProblem) {
+      if (!hasRestoredLocalState) {
+        reverseMode = readSavedReverseMode();
+        saveReverseMode();
         const savedId = readSavedCurrentProblemId();
         const savedIndex = filteredProblems().findIndex((problem) => problem.id === savedId);
         currentIndex = savedIndex >= 0 ? savedIndex : 0;
-        hasRestoredCurrentProblem = true;
+        hasRestoredLocalState = true;
         saveCurrentProblem();
       }
       return loaded;
@@ -239,6 +259,7 @@ export function App(handle: Handle) {
     stopSpeech();
     reverseMode = enabled;
     showAnswer = false;
+    saveReverseMode();
     handle.update();
   }
 
