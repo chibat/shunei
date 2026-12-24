@@ -447,7 +447,6 @@ export function App(handle: Handle) {
           <span class="brand-name">瞬間英作文<span class="brand-dot">.</span></span>
         </a>
         <div class="topbar-right">
-          <span class="private-badge"><span /> PRIVATE STUDY</span>
           <a class="logout-link" href="/cdn-cgi/access/logout">ログアウト</a>
           <div class="avatar">S</div>
         </div>
@@ -739,8 +738,6 @@ export function App(handle: Handle) {
           </section>
         )}
       </main>
-
-      <footer><span>一文ずつ、確かな一歩。</span><span>YOUR OWN SENTENCES, YOUR OWN PACE.</span></footer>
     </div>
   );
 }
