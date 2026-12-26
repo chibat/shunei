@@ -1,7 +1,7 @@
 {
-  "name": "瞬間英作文",
-  "short_name": "瞬英作文",
-  "description": "自分で登録した例文で練習する瞬間英作文アプリ",
+  "name": "Shunei - 瞬間英作文 Web",
+  "short_name": "Shunei",
+  "description": "Shunei — 自分で登録した例文で練習する瞬間英作文Webアプリ",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

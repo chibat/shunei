@@ -465,14 +465,17 @@ export function App(handle: Handle) {
         <a
           class="brand"
           href="#"
-          aria-label="ホーム"
+          aria-label="Shunei ホーム"
           mix={on("click", (event) => {
             event.preventDefault();
             changeTab("practice");
           })}
         >
-          <span class="brand-mark">瞬</span>
-          <span class="brand-name">瞬間英作文<span class="brand-dot">.</span></span>
+          <span class="brand-mark" aria-hidden="true">S</span>
+          <span class="brand-lockup">
+            <span class="brand-name">Shunei</span>
+            <span class="brand-subtitle">瞬間英作文 Web</span>
+          </span>
         </a>
         <div class="topbar-right">
           {authenticated ? (
@@ -781,8 +784,9 @@ export function App(handle: Handle) {
             ) : (
               <div class="login-card">
                 <p class="eyebrow">YOUR OWN SENTENCES, YOUR OWN PACE</p>
-                <h1>瞬間英作文を始めましょう</h1>
-                <p>問題データを利用するにはGoogleアカウントでログインしてください。</p>
+                <h1>Shunei</h1>
+                <p class="login-subtitle">瞬間英作文 Web</p>
+                <p class="login-description">問題データを利用するにはGoogleアカウントでログインしてください。</p>
                 {error && <div class="feedback error" role="alert">{error}</div>}
                 <a class="button button-primary" href="/auth/login" data-rmx-document>Googleでログイン <span class="button-arrow">→</span></a>
               </div>

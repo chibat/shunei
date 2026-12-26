@@ -1,4 +1,6 @@
-# 瞬間英作文
+# Shunei
+
+瞬間英作文 Web
 
 自分で登録した日本語・英語の例文で練習する SPA です。フロントエンドは Remix 3 のクライアントルーターとコンポーネントランタイム、開発・ビルドは Vite と Cloudflare Vite plugin、API は Cloudflare Worker、データ保存には D1 を使用します。書籍の問題文は含みません。
 
