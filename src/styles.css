@@ -31,6 +31,10 @@ button { cursor: pointer; }
 .private-badge span { width: 6px; height: 6px; border-radius: 50%; background: #83aa78; }
 .logout-link { color: #687365; font-size: 10px; text-decoration: none; }
 .logout-link:hover { color: var(--green); text-decoration: underline; }
+.google-signin-button { width: 180px; height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 0 12px; border: none; border-radius: 4px; background: #fff; color: #1f1f1f; font-family: "Google Sans", Roboto, "Noto Sans JP", sans-serif; font-size: 14px; font-weight: 500; line-height: 20px; text-decoration: none; white-space: nowrap; }
+.google-signin-button:hover { background: #f8faff; box-shadow: 0 1px 2px rgba(60, 64, 67, .3), 0 1px 3px 1px rgba(60, 64, 67, .15); }
+.google-signin-button:focus-visible { outline: 2px solid #4285f4; outline-offset: 2px; }
+.google-signin-button img { width: 20px; height: 20px; object-fit: contain; flex: none; }
 .avatar { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: var(--green); background: #e6ede5; font-size: 12px; font-weight: 700; }
 main { max-width: 1000px; margin: 0 auto; }
 .intro { min-height: 275px; display: flex; align-items: center; justify-content: space-between; overflow: hidden; position: relative; }
@@ -53,6 +57,11 @@ main { max-width: 1000px; margin: 0 auto; }
 .tab-icon { color: #a4aaa0; font-family: "DM Sans", sans-serif; font-size: 9px; margin-right: 7px; }
 .tab-count { min-width: 19px; height: 19px; display: inline-grid; place-items: center; margin-left: 8px; border-radius: 20px; background: #e9eee7; color: var(--green); font-size: 9px; }
 .practice-layout, .manage-layout { padding: 34px 0 72px; }
+.public-preview-banner { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin: 28px 0 0; padding: 21px 24px; border: 1px solid #ebeee8; border-radius: 12px; background: white; }
+.public-preview-banner .eyebrow { margin-bottom: 6px; }
+.public-preview-banner h2 { margin: 0; font-family: "Noto Sans JP", sans-serif; font-size: 15px; font-weight: 600; letter-spacing: -.03em; }
+.public-preview-banner p:not(.eyebrow) { margin: 7px 0 0; color: #7b8179; font-size: 11px; line-height: 1.7; }
+.public-preview-banner .feedback { margin: 10px 0 0; }
 .login-layout { min-height: 65vh; display: grid; place-items: center; padding: 40px 0; }
 .login-card { width: min(100%, 480px); padding: 38px; text-align: center; background: white; border: 1px solid #ebeee8; border-radius: 12px; box-shadow: 0 7px 22px rgba(34, 52, 34, .025); }
 .login-card h1 { margin: 0; color: var(--ink); font-family: "Noto Sans JP", sans-serif; font-size: 22px; font-weight: 600; letter-spacing: -.05em; }
@@ -174,9 +183,11 @@ footer span:last-child { font-size: 8px; letter-spacing: .13em; }
 @media (max-width: 440px) {
   .private-badge { display: none; }
   .topbar-right { gap: 11px; }
+  .google-signin-button { width: auto; height: 36px; gap: 7px; padding: 0 8px; font-size: 12px; }
   .intro h1 { font-size: 24px; }
   .intro-description { max-width: 265px; }
   .tabs { gap: 23px; }
+  .public-preview-banner { align-items: flex-start; flex-direction: column; padding: 18px; }
   .practice-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
   .login-card { padding: 28px 20px; }
   .practice-heading h2 { font-size: 18px; }

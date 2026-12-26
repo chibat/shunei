@@ -26,6 +26,19 @@ interface ProblemInput {
   english: string;
 }
 
+const PRESET_PROBLEMS: ProblemInput[] = [
+  { japanese: "私は毎朝コーヒーを飲みます。", english: "I drink coffee every morning." },
+  { japanese: "彼女は今、夕食を作っています。", english: "She is cooking dinner now." },
+  { japanese: "あなたは昨日、何時に家に帰りましたか。", english: "What time did you get home yesterday?" },
+  { japanese: "私たちは来週、新しいレストランに行く予定です。", english: "We're going to try a new restaurant next week." },
+  { japanese: "彼はまだそのメールを読んでいません。", english: "He hasn't read that email yet." },
+  { japanese: "この箱は私が思っていたより軽いです。", english: "This box is lighter than I thought." },
+  { japanese: "もし雨が降ったら、家で映画を見ましょう。", english: "If it rains, let's watch a movie at home." },
+  { japanese: "駅まで歩いてどのくらいかかりますか。", english: "How long does it take to walk to the station?" },
+  { japanese: "私は子どものころ、海の近くに住んでいました。", english: "I lived near the ocean when I was a child." },
+  { japanese: "彼女に会ったら、この本を渡してください。", english: "Please give her this book when you see her." },
+];
+
 interface ImportedProblem extends ProblemInput {
   checked: boolean;
 }
@@ -488,6 +501,29 @@ async function readProblemInput(request: Request): Promise<ProblemInput | null> 
   return parseProblemInput(await request.json().catch(() => null));
 }
 
+async function ensureUserPresetProblems(env: Env, googleId: string): Promise<void> {
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT OR IGNORE INTO user_accounts (google_id) VALUES (?)",
+    ).bind(googleId),
+    env.DB.prepare(
+      `INSERT INTO problems (google_id, japanese, english, checked)
+       SELECT ?, json_extract(value, '$.japanese'), json_extract(value, '$.english'), 0
+       FROM json_each(?)
+       WHERE EXISTS (
+         SELECT 1 FROM user_accounts
+         WHERE google_id = ? AND presets_seeded = 0
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM problems WHERE google_id = ?
+       )`,
+    ).bind(googleId, JSON.stringify(PRESET_PROBLEMS), googleId, googleId),
+    env.DB.prepare(
+      "UPDATE user_accounts SET presets_seeded = 1 WHERE google_id = ? AND presets_seeded = 0",
+    ).bind(googleId),
+  ]);
+}
+
 async function handleApi(
   request: Request,
   env: Env,
@@ -525,6 +561,7 @@ async function handleApi(
     }
 
     if (request.method === "GET") {
+      await ensureUserPresetProblems(env, identity.googleId);
       const { results } = await env.DB.prepare(
         `SELECT id, japanese, english, created_at, checked
          FROM problems WHERE google_id = ? ORDER BY id ASC`,
@@ -620,6 +657,21 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
     if (pathname.startsWith("/auth/")) return handleAuthRoute(request, env);
+
+    if (pathname === "/api/presets") {
+      if (request.method !== "GET") {
+        return jsonError("この HTTP メソッドには対応していません。", 405);
+      }
+      return Response.json(
+        PRESET_PROBLEMS.map((problem, index) => ({
+          id: index + 1,
+          ...problem,
+          created_at: "",
+          checked: false,
+        })),
+        { headers: { "Cache-Control": "public, max-age=3600" } },
+      );
+    }
 
     if (pathname === "/api/session") {
       if (request.method !== "GET") {

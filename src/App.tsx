@@ -14,6 +14,7 @@ type ProblemDraft = Pick<Problem, "japanese" | "english">;
 type Tab = "practice" | "manage";
 
 const CURRENT_PROBLEM_STORAGE_KEY = "shunei.currentProblemId";
+const PRESET_CURRENT_PROBLEM_STORAGE_KEY = "shunei.presetCurrentProblemId";
 const REVERSE_MODE_STORAGE_KEY = "shunei.reverseMode";
 
 class HttpError extends Error {
@@ -72,9 +73,13 @@ export function App(handle: Handle) {
     return filteredProblems()[currentIndex];
   }
 
-  function readSavedCurrentProblemId(): number | null {
+  function currentProblemStorageKey() {
+    return authenticated ? CURRENT_PROBLEM_STORAGE_KEY : PRESET_CURRENT_PROBLEM_STORAGE_KEY;
+  }
+
+  function readSavedCurrentProblemId(key: string): number | null {
     try {
-      const savedId = window.localStorage.getItem(CURRENT_PROBLEM_STORAGE_KEY);
+      const savedId = window.localStorage.getItem(key);
       if (!savedId || !/^[1-9]\d*$/.test(savedId)) return null;
       const id = Number(savedId);
       return Number.isSafeInteger(id) ? id : null;
@@ -88,9 +93,9 @@ export function App(handle: Handle) {
     try {
       const problem = currentProblem();
       if (problem) {
-        window.localStorage.setItem(CURRENT_PROBLEM_STORAGE_KEY, String(problem.id));
+        window.localStorage.setItem(currentProblemStorageKey(), String(problem.id));
       } else {
-        window.localStorage.removeItem(CURRENT_PROBLEM_STORAGE_KEY);
+        window.localStorage.removeItem(currentProblemStorageKey());
       }
     } catch {
       error = "現在の問題を保存できませんでした。";
@@ -114,17 +119,17 @@ export function App(handle: Handle) {
     }
   }
 
-  async function loadProblems(): Promise<Problem[] | null> {
+  async function loadProblems(endpoint = "/api/problems"): Promise<Problem[] | null> {
     loading = true;
     handle.update();
     try {
-      const loaded = await request<Problem[]>("/api/problems");
+      const loaded = await request<Problem[]>(endpoint);
       problems = loaded;
       error = "";
       if (!hasRestoredLocalState) {
         reverseMode = readSavedReverseMode();
         saveReverseMode();
-        const savedId = readSavedCurrentProblemId();
+        const savedId = readSavedCurrentProblemId(currentProblemStorageKey());
         const savedIndex = filteredProblems().findIndex((problem) => problem.id === savedId);
         currentIndex = savedIndex >= 0 ? savedIndex : 0;
         hasRestoredLocalState = true;
@@ -149,13 +154,13 @@ export function App(handle: Handle) {
       await loadProblems();
     } catch (caught) {
       authenticated = false;
+      if (caught instanceof HttpError && caught.status === 401) {
+        error = "";
+        await loadProblems("/api/presets");
+        return;
+      }
       loading = false;
-      error =
-        caught instanceof HttpError && caught.status === 401
-          ? ""
-          : caught instanceof Error
-            ? caught.message
-            : "ログイン状態を確認できませんでした。";
+      error = caught instanceof Error ? caught.message : "ログイン状態を確認できませんでした。";
       handle.update();
     }
   }
@@ -417,7 +422,6 @@ export function App(handle: Handle) {
       target instanceof HTMLElement &&
       (target.isContentEditable || target.matches("input, textarea, select"));
     if (
-      !authenticated ||
       tab !== "practice" ||
       isEditingText ||
       event.defaultPrevented ||
@@ -432,6 +436,7 @@ export function App(handle: Handle) {
 
     switch (event.key.toLowerCase()) {
       case "j":
+        if (!currentProblem()) return;
         event.preventDefault();
         advancePractice();
         break;
@@ -441,6 +446,7 @@ export function App(handle: Handle) {
         speakAnswer();
         break;
       case "n": {
+        if (!authenticated) return;
         const problem = currentProblem();
         if (!showAnswer || !problem || savingCheckId === problem.id) return;
         event.preventDefault();
@@ -484,13 +490,16 @@ export function App(handle: Handle) {
               <div class="avatar">S</div>
             </>
           ) : (
-            <a class="logout-link" href="/auth/login" data-rmx-document>Googleでログイン</a>
+            <a class="google-signin-button" href="/auth/login" data-rmx-document>
+              <img src="/icons/google-g-logo.png" alt="" />
+              <span>Googleでログイン</span>
+            </a>
           )}
         </div>
       </header>
 
       <main>
-        {authenticated ? (
+        {authenticated && (
           <>
         <nav class="tabs" aria-label="メインメニュー">
           <button
@@ -520,8 +529,21 @@ export function App(handle: Handle) {
             )}
           </div>
         )}
+          </>
+        )}
 
-        {tab === "manage" ? (
+        {!authenticated && (
+          <section class="public-preview-banner">
+            <div>
+              <p class="eyebrow">PUBLIC PREVIEW</p>
+              <h2>プリセット10問</h2>
+              <p>ログインせずに練習できます。ログインすると、自分の英作文問題を登録・編集して、チェック内容も保存できます。</p>
+              {error && <div class="feedback error" role="alert">{error}</div>}
+            </div>
+          </section>
+        )}
+
+        {authenticated && tab === "manage" ? (
           <section class="manage-layout">
             <div class="practice-heading">
               <div>
@@ -650,8 +672,8 @@ export function App(handle: Handle) {
           <section class="practice-layout">
             <div class="practice-heading">
               <div>
-                <p class="eyebrow">YOUR DAILY PRACTICE</p>
-                <h2>英作文の練習</h2>
+                <p class="eyebrow">{authenticated ? "YOUR DAILY PRACTICE" : "PUBLIC PREVIEW · 10 QUESTIONS"}</p>
+                <h2>{authenticated ? "英作文の練習" : "プリセットで英作文の練習"}</h2>
               </div>
               {problems.length > 0 && (
                 <div class="practice-controls">
@@ -674,21 +696,23 @@ export function App(handle: Handle) {
                       英 → 日
                     </button>
                   </div>
-                  <label class="unchecked-filter">
-                    <input
-                      type="checkbox"
-                      checked={uncheckedOnly}
-                      mix={on("change", (event) => {
-                        uncheckedOnly = event.currentTarget.checked;
-                        stopSpeech();
-                        currentIndex = 0;
-                        showAnswer = false;
-                        saveCurrentProblem();
-                        handle.update();
-                      })}
-                    />
-                    <span>未チェックのみ</span>
-                  </label>
+                  {authenticated && (
+                    <label class="unchecked-filter">
+                      <input
+                        type="checkbox"
+                        checked={uncheckedOnly}
+                        mix={on("change", (event) => {
+                          uncheckedOnly = event.currentTarget.checked;
+                          stopSpeech();
+                          currentIndex = 0;
+                          showAnswer = false;
+                          saveCurrentProblem();
+                          handle.update();
+                        })}
+                      />
+                      <span>未チェックのみ</span>
+                    </label>
+                  )}
                 </div>
               )}
             </div>
@@ -729,7 +753,7 @@ export function App(handle: Handle) {
                     <span class="answer-placeholder"><span />答えはまだ表示されていません</span>
                   )}
                 </div>
-                {showAnswer && (
+                {authenticated && showAnswer && (
                   <label class="answer-check">
                     <input
                       type="checkbox"
@@ -762,9 +786,21 @@ export function App(handle: Handle) {
             ) : (
               <div class="empty-card">
                 <span class="empty-icon">✳</span>
-                <h3>{problems.length === 0 ? "問題を登録して始めましょう" : "未チェックの問題はありません"}</h3>
-                <p>{problems.length === 0 ? "管理画面から自分の例文を追加できます。" : "チェックを外すか、未チェックフィルターを解除してください。"}</p>
-                {problems.length === 0 && (
+                <h3>
+                  {!authenticated
+                    ? "プリセットを読み込めませんでした"
+                    : problems.length === 0
+                      ? "問題を登録して始めましょう"
+                      : "未チェックの問題はありません"}
+                </h3>
+                <p>
+                  {!authenticated
+                    ? "時間をおいて再読み込みしてください。"
+                    : problems.length === 0
+                      ? "管理画面から自分の例文を追加できます。"
+                      : "チェックを外すか、未チェックフィルターを解除してください。"}
+                </p>
+                {authenticated && problems.length === 0 && (
                   <button type="button" class="button button-primary" mix={on("click", () => changeTab("manage"))}>
                     問題を登録する <span class="button-arrow">→</span>
                   </button>
@@ -773,23 +809,6 @@ export function App(handle: Handle) {
             )}
             {!loading && currentProblem() && (
               <div class="practice-tip"><span class="tip-star">✳</span> まず声に出してから、答えを確認してみましょう。</div>
-            )}
-          </section>
-        )}
-          </>
-        ) : (
-          <section class="login-layout">
-            {loading ? (
-              <div class="empty-card"><span class="loader" />ログイン状態を確認しています…</div>
-            ) : (
-              <div class="login-card">
-                <p class="eyebrow">YOUR OWN SENTENCES, YOUR OWN PACE</p>
-                <h1>Shunei</h1>
-                <p class="login-subtitle">瞬間英作文 Web</p>
-                <p class="login-description">問題データを利用するにはGoogleアカウントでログインしてください。</p>
-                {error && <div class="feedback error" role="alert">{error}</div>}
-                <a class="button button-primary" href="/auth/login" data-rmx-document>Googleでログイン <span class="button-arrow">→</span></a>
-              </div>
             )}
           </section>
         )}
