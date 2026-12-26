@@ -71,4 +71,3 @@ npm run deploy
 - 未チェックの問題に絞り込めます。
 
 
-https://shunei.chibat.workers.dev/auth/callback
