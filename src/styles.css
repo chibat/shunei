@@ -142,6 +142,25 @@ kbd { display: inline-grid; place-items: center; min-width: 17px; padding: 2px 4
 .editor-card textarea::placeholder, .editor-card input::placeholder { color: #b8bdb6; }
 .editor-card input { height: 37px; }
 .form-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 1px; }
+.ai-generator { padding: 18px 19px; border-bottom: 1px solid #eff0ed; }
+.ai-generator-heading h3 { margin: 0; color: #363d35; font-family: "Noto Sans JP", sans-serif; font-size: 13px; font-weight: 600; }
+.ai-generator-heading p { margin: 4px 0 0; color: #92988f; font-size: 9px; line-height: 1.6; }
+.ai-generator-form { display: grid; grid-template-columns: minmax(0, 1fr) 92px 76px auto; align-items: end; gap: 8px; margin-top: 14px; }
+.ai-generator-form label { display: flex; flex-direction: column; gap: 5px; color: #636b61; font-size: 9px; font-weight: 600; }
+.ai-generator-form input, .ai-generator-form select { width: 100%; min-width: 0; height: 34px; padding: 0 8px; border: 1px solid #e6e9e3; border-radius: 6px; background: #fcfcfb; color: #384037; font: inherit; font-weight: 400; }
+.ai-generator-form input:focus, .ai-generator-form select:focus { border-color: #9bb59a; outline: 2px solid rgba(85, 130, 89, .08); }
+.ai-option-group { display: flex; align-items: center; gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ai-option-group legend { width: 100%; margin-bottom: 5px; color: #636b61; font-size: 9px; font-weight: 600; }
+.ai-option { min-height: 34px; flex: 1; padding: 0 6px; border: 1px solid #e6e9e3; border-radius: 6px; background: #fcfcfb; color: #687365; font-size: 9px; }
+.ai-option.active { border-color: var(--green); background: #eff4ed; color: var(--green); }
+.ai-option:disabled { cursor: wait; opacity: .6; }
+.ai-generator-form .button { min-height: 34px; padding: 0 10px; white-space: nowrap; }
+.ai-generator-limit { margin: 8px 0 0; color: #92988f; font-size: 9px; }
+.ai-suggestions { display: grid; gap: 7px; margin-top: 13px; }
+.ai-suggestion { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px; border: 1px solid #eff0ed; border-radius: 6px; background: #fcfcfb; }
+.ai-suggestion p { margin: 0; color: #434a41; font-family: "Noto Sans JP", sans-serif; font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
+.ai-suggestion p + p { margin-top: 3px; color: #7b8179; font-family: "DM Sans", "Noto Sans JP", sans-serif; }
+.ai-suggestion .button { min-height: 30px; flex: 0 0 auto; padding: 0 8px; font-size: 9px; }
 .problem-list-card { padding: 20px 0 0; overflow: hidden; }
 .list-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 19px 16px; }
 .data-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 19px 15px; }
@@ -177,6 +196,9 @@ footer span:last-child { font-size: 8px; letter-spacing: .13em; }
   .intro-description { max-width: 315px; font-size: 10px; line-height: 1.8; }
   .intro-art { opacity: .4; right: -120px; }
   .manage-grid { grid-template-columns: 1fr; }
+  .ai-generator-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ai-generator-form .ai-topic-field { grid-column: 1 / -1; }
+  .ai-generator-form > .button { grid-column: 1 / -1; }
   .question-card { padding: 20px; }
   .practice-layout, .manage-layout { padding-top: 27px; }
 }

@@ -11,6 +11,7 @@ type Problem = {
 };
 
 type ProblemDraft = Pick<Problem, "japanese" | "english">;
+type ProblemSuggestion = ProblemDraft;
 type Tab = "practice" | "manage";
 
 const CURRENT_PROBLEM_STORAGE_KEY = "shunei.currentProblemId";
@@ -64,6 +65,13 @@ export function App(handle: Handle) {
   let loading = true;
   let exporting = false;
   let importing = false;
+  let aiTopic = "";
+  let aiLevel: "beginner" | "intermediate" | "advanced" = "beginner";
+  let aiCount = 3;
+  let aiGenerating = false;
+  let aiSuggestions: ProblemSuggestion[] = [];
+  let aiSaved: boolean[] = [];
+  let aiSavingIndex: number | null = null;
 
   function filteredProblems() {
     return problems.filter((problem) => !uncheckedOnly || !problem.checked);
@@ -349,6 +357,58 @@ export function App(handle: Handle) {
     }
   }
 
+  async function generateProblems(event: SubmitEvent) {
+    event.preventDefault();
+    error = "";
+    notice = "";
+    aiGenerating = true;
+    aiSuggestions = [];
+    aiSaved = [];
+    handle.update();
+    try {
+      const result = await request<{ problems: ProblemSuggestion[] }>("/api/problems/generate", {
+        method: "POST",
+        body: JSON.stringify({ topic: aiTopic, level: aiLevel, count: aiCount }),
+      });
+      aiSuggestions = result.problems;
+      aiSaved = result.problems.map(() => false);
+      notice = `${result.problems.length}件の候補を生成しました。内容を確認してから追加してください。`;
+    } catch (caught) {
+      error = caught instanceof Error ? caught.message : "AIで問題を生成できませんでした。";
+    } finally {
+      aiGenerating = false;
+      handle.update();
+    }
+  }
+
+  async function saveAiSuggestion(index: number) {
+    const suggestion = aiSuggestions[index];
+    if (!suggestion || aiSavingIndex !== null || aiSaved[index]) return;
+    error = "";
+    notice = "";
+    aiSavingIndex = index;
+    handle.update();
+    try {
+      const saved = await request<Problem>("/api/problems", {
+        method: "POST",
+        body: JSON.stringify(suggestion),
+      });
+      const loaded = await loadProblems();
+      if (!loaded) {
+        problems = [saved, ...problems.filter((problem) => problem.id !== saved.id)];
+        error = "問題は追加されましたが、一覧を再読み込みできませんでした。ページを再読み込みしてください。";
+      } else {
+        notice = "問題を追加しました。";
+      }
+      aiSaved = aiSaved.map((isSaved, savedIndex) => savedIndex === index || isSaved);
+    } catch (caught) {
+      error = caught instanceof Error ? caught.message : "生成した問題を追加できませんでした。";
+    } finally {
+      aiSavingIndex = null;
+      handle.update();
+    }
+  }
+
   async function deleteProblem(problem: Problem) {
     if (!window.confirm(`「${problem.japanese}」を削除しますか？`)) return;
     error = "";
@@ -600,6 +660,89 @@ export function App(handle: Handle) {
               </form>
 
               <div class="problem-list-card">
+                <section class="ai-generator">
+                  <div class="ai-generator-heading">
+                    <div><h3>AIで問題を作る</h3><p>日本語に強いQwenモデルで候補を生成します。生成内容を確認してから追加できます。</p></div>
+                  </div>
+                  <form class="ai-generator-form" mix={on("submit", (event) => void generateProblems(event))}>
+                    <label class="ai-topic-field">
+                      テーマ（任意）
+                      <input
+                        type="text"
+                        maxlength={100}
+                        placeholder="例：旅行、レストランでの会話"
+                        value={aiTopic}
+                        disabled={aiGenerating || aiSavingIndex !== null}
+                        mix={on("input", (event) => {
+                          aiTopic = event.currentTarget.value;
+                          handle.update();
+                        })}
+                      />
+                    </label>
+                    <fieldset class="ai-option-group">
+                      <legend>難易度</legend>
+                      {([
+                        ["beginner", "初級"],
+                        ["intermediate", "中級"],
+                        ["advanced", "上級"],
+                      ] as const).map(([level, label]) => (
+                        <button
+                          type="button"
+                          key={level}
+                          class={aiLevel === level ? "ai-option active" : "ai-option"}
+                          aria-pressed={aiLevel === level}
+                          disabled={aiGenerating || aiSavingIndex !== null}
+                          mix={on("click", () => { aiLevel = level; handle.update(); })}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </fieldset>
+                    <fieldset class="ai-option-group">
+                      <legend>問題数</legend>
+                      {([1, 3, 5] as const).map((count) => (
+                        <button
+                          type="button"
+                          key={count}
+                          class={aiCount === count ? "ai-option active" : "ai-option"}
+                          aria-pressed={aiCount === count}
+                          disabled={aiGenerating || aiSavingIndex !== null}
+                          mix={on("click", () => { aiCount = count; handle.update(); })}
+                        >
+                          {count}
+                        </button>
+                      ))}
+                    </fieldset>
+                    <button
+                      type="submit"
+                      class="button button-primary"
+                      disabled={aiGenerating || aiSavingIndex !== null}
+                    >
+                      {aiGenerating ? "生成中…" : "問題を生成"}
+                    </button>
+                  </form>
+                  <p class="ai-generator-limit">1日3回まで・1回最大5問（UTC 0時にリセット）</p>
+                  {aiSuggestions.length > 0 && (
+                    <div class="ai-suggestions" aria-label="AIが生成した問題">
+                      {aiSuggestions.map((suggestion, index) => (
+                        <article class="ai-suggestion" key={`${index}-${suggestion.japanese}`}>
+                          <div>
+                            <p>{suggestion.japanese}</p>
+                            <p>{suggestion.english}</p>
+                          </div>
+                          <button
+                            type="button"
+                            class="button button-secondary"
+                            disabled={aiSaved[index] || aiSavingIndex !== null}
+                            mix={on("click", () => void saveAiSuggestion(index))}
+                          >
+                            {aiSaved[index] ? "追加済み" : aiSavingIndex === index ? "追加中…" : "この問題を追加"}
+                          </button>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </section>
                 <div class="list-heading">
                   <div><h3>登録した問題</h3><p>編集または削除できます</p></div>
                   <span class="list-count">{problems.length}</span>

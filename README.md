@@ -27,7 +27,7 @@ npx wrangler d1 migrations apply shunei --local
 npm run dev
 ```
 
-Remix 3 の SPA とCloudflare Workerが `http://localhost:5173` で起動します。`http://localhost:5173/auth/login` からGoogleログインを試せます。フロントエンドの変更は Vite HMR で反映されます。Google Cloud Consoleにもこのローカル用リダイレクトURIを登録してください。
+Remix 3 の SPA とCloudflare Workerが `http://localhost:5173` で起動します。`http://localhost:5173/auth/login` からGoogleログインを試せます。フロントエンドの変更は Vite HMR で反映されます。Google Cloud Consoleにもこのローカル用リダイレクトURIを登録してください。Workers AIはローカルシミュレーターを持たず、AI生成を試す場合もCloudflareアカウントに接続して実際の推論を行い、利用枠を消費します。
 
 ## PWA
 
@@ -59,6 +59,7 @@ npm run deploy
 ## 使い方
 
 - GoogleログインボタンにはGoogle公式のGロゴを使用しています（[ブランドガイドライン](https://developers.google.com/identity/branding-guidelines)）。
+- 「問題を管理」からQwen3.8-27Bを使って日本語・英語の問題候補を生成できます。テーマ・難易度・問題数を指定し、候補を確認して個別に追加します。1ユーザー1日3回、1回5問までです。AI生成はCloudflare上で実行され、Workers AIの無料枠・利用量制限の対象です。
 - 「練習する」で日本語の問題を表示し、英語の答えを確認できます。
 - 出題方向を「英語 → 日本語」に切り替えると、英文を先に表示して日本語を答える練習ができます。
 - 答えを表示するとチェックボックスが現れ、チェック状態は D1 に保存されます。「未チェックのみ」で未チェックの問題に絞り込めます。
