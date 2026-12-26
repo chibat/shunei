@@ -1,23 +1,27 @@
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "shunei",
-  "main": "src/worker/index.ts",
-  "compatibility_date": "2026-12-22",
-  "vars": {
-    "CF_ACCESS_TEAM_DOMAIN": "https://chiba-dev-pages.cloudflareaccess.com",
-    "CF_ACCESS_AUD": "4f88d8a282b379d239bf19ee72ce4453b5275d36774cc1ac521b5e377131f209"
-  },
-  "assets": {
-    "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": true
-  },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "shunei",
-      "database_id": "4e9883d1-e233-4458-a199-f6d9c48ccb8e",
-      "migrations_dir": "migrations"
-    }
-  ]
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "shunei",
+	"main": "src/worker/index.ts",
+	"compatibility_date": "2026-12-22",
+	"vars": {
+		"GOOGLE_REDIRECT_URI": "https://shunei.chibat.workers.dev/auth/callback"
+	},
+	"assets": {
+		"binding": "ASSETS",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": true
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "shunei",
+			"database_id": "4e9883d1-e233-4458-a199-f6d9c48ccb8e",
+			"migrations_dir": "migrations"
+		}
+	],
+	"observability": {
+		"logs": {
+			"enabled": true
+		}
+	}
 }

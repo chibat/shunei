@@ -52,6 +52,11 @@ main { max-width: 1000px; margin: 0 auto; }
 .tab-icon { color: #a4aaa0; font-family: "DM Sans", sans-serif; font-size: 9px; margin-right: 7px; }
 .tab-count { min-width: 19px; height: 19px; display: inline-grid; place-items: center; margin-left: 8px; border-radius: 20px; background: #e9eee7; color: var(--green); font-size: 9px; }
 .practice-layout, .manage-layout { padding: 34px 0 72px; }
+.login-layout { min-height: 65vh; display: grid; place-items: center; padding: 40px 0; }
+.login-card { width: min(100%, 480px); padding: 38px; text-align: center; background: white; border: 1px solid #ebeee8; border-radius: 12px; box-shadow: 0 7px 22px rgba(34, 52, 34, .025); }
+.login-card h1 { margin: 0; color: var(--ink); font-family: "Noto Sans JP", sans-serif; font-size: 22px; font-weight: 600; letter-spacing: -.05em; }
+.login-card > p:not(.eyebrow) { margin: 14px 0 24px; color: #7b8179; font-size: 12px; line-height: 1.8; }
+.login-card .button { text-decoration: none; }
 .practice-heading { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 22px; }
 .practice-heading .eyebrow { margin-bottom: 8px; }
 .practice-heading h2 { font-family: "Noto Sans JP", sans-serif; font-size: 20px; letter-spacing: -.05em; margin: 0; font-weight: 600; }
@@ -170,6 +175,7 @@ footer span:last-child { font-size: 8px; letter-spacing: .13em; }
   .intro-description { max-width: 265px; }
   .tabs { gap: 23px; }
   .practice-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .login-card { padding: 28px 20px; }
   .practice-heading h2 { font-size: 18px; }
   .practice-controls { justify-content: flex-start; flex-wrap: wrap; gap: 10px; }
   .unchecked-filter { font-size: 9px; }

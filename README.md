@@ -11,11 +11,13 @@ npm install
 npx wrangler d1 create shunei
 ```
 
-`wrangler.jsonc` の `database_id` を作成された ID に置き換えます。ローカル開発では Cloudflare Access 認証を要求しません。Vite の開発 Worker は `localhost`、`127.0.0.1`、`[::1]` からのリクエストに限り認証を迂回します。開発サーバーを外部ネットワークへ公開しないでください。
+`wrangler.jsonc` の `database_id` を作成された ID に置き換えます。
 
 ```sh
 npx wrangler d1 migrations apply shunei --local
 ```
+
+ローカルでGoogle認証を試すには、Google Cloud Consoleに `http://localhost:5173/auth/callback` を承認済みリダイレクトURIとして登録し、`.dev.vars.example` を `.dev.vars` にコピーしてOAuthクライアントID・シークレットと32バイト以上の `SESSION_SECRET` を設定します。既存の `.dev.vars` がある場合は上書きせず、必要な値を追記してください。Google OAuth同意画面がテスト中の場合は、ログインするGoogleアカウントをテストユーザーに追加してください。
 
 ## 開発
 
@@ -23,31 +25,34 @@ npx wrangler d1 migrations apply shunei --local
 npm run dev
 ```
 
-Remix 3 の SPA と Cloudflare Worker が `http://localhost:5173` で起動します。フロントエンドの変更は Vite HMR で反映されます。
+Remix 3 の SPA とCloudflare Workerが `http://localhost:5173` で起動します。`http://localhost:5173/auth/login` からGoogleログインを試せます。フロントエンドの変更は Vite HMR で反映されます。Google Cloud Consoleにもこのローカル用リダイレクトURIを登録してください。
 
 ## PWA
 
 Web App Manifestを設定しています。Service Workerは使用していないため、オフライン動作には対応しません。インストール可否や手順はブラウザーによって異なります。
 
-## Cloudflare Access の設定
+## Google OAuth の本番設定
 
-メールのワンタイム PIN は Cloudflare Zero Trust の Access で認証します。
+このアプリはCloudflare Accessを使わず、WorkerがGoogleのOAuth 2.0 Authorization Code + PKCEを処理します。要求するOAuth scopeは `openid` のみで、メールアドレスは取得・保存しません。IDトークンの署名・issuer・audience・nonceを検証し、GoogleのOIDC `sub` を `problems.google_id` と署名付きHttpOnlyセッションCookieに使います。Googleアカウント自体の制限は設けず、OAuth同意画面でログイン可能なアカウントを管理します。セッションは7日で期限切れになります。以前の形式でメールアドレスを含むセッションCookieは、次の認証確認時に削除されるため、再ログインが必要です。
 
-1. Zero Trust の **Settings > Authentication > Login methods** で **One-time PIN** を有効にします。
-2. **Workers & Pages > shunei > Access** から Worker を Access で保護し、許可するメールアドレスを指定した Allow ポリシーを作成します。アプリ全体と `workers.dev`・プレビュー URL の両方を保護してください。
-3. [`wrangler.jsonc`](./wrangler.jsonc) の `vars` に次の値を設定します。これらは秘密情報ではなく、Worker の設定値です。
-   - `CF_ACCESS_TEAM_DOMAIN`: `https://<team-name>.cloudflareaccess.com`
-   - `CF_ACCESS_AUD`: Access アプリの **Application Audience (AUD) Tag**
+1. Google Cloud ConsoleでOAuth同意画面を設定し、OAuth client ID（Web application）を作成します。承認済みリダイレクトURIに `https://shunei.chibat.workers.dev/auth/callback` を追加します。独自ドメインを使う場合は [`wrangler.jsonc`](./wrangler.jsonc) の `GOOGLE_REDIRECT_URI` とGoogle側のURIを同じ値にします。
+2. Workerのホスト名を保護しているCloudflare Accessの設定・ポリシーを無効にします。認証はアプリ内のGoogle OAuthとセッションCookieで行います。
+3. OAuthクライアントID、クライアントシークレット、セッション署名鍵をWorker secretsとして登録します。`SESSION_SECRET` は32バイト以上のランダム値（例: `openssl rand -base64 48` の出力）にしてください。
 
-Worker は `Cf-Access-Jwt-Assertion` の署名、発行元、有効期限、AUD を検証します。Access を通さず Worker に直接アクセスした場合も拒否されます。2つの環境変数が未設定・不正の場合は Worker が 503 を返し、認証を迂回させません。旧 `BASIC_AUTH_USERNAME` / `BASIC_AUTH_PASSWORD` は不要なので、Workers secrets とローカル `.dev.vars` から削除してください。
-アプリのヘッダーにある **ログアウト** から、Cloudflare Access の認証セッションを終了できます。
+```sh
+npx wrangler secret put GOOGLE_CLIENT_ID
+npx wrangler secret put GOOGLE_CLIENT_SECRET
+npx wrangler secret put SESSION_SECRET
+```
 
-Access と環境変数を設定した後、デプロイします。
+以前のメールハッシュで所有されていた問題は、メールを取得しないためGoogle IDへ自動で引き継げません。これらの行はD1に残りますが、`google_id` が設定されるまでアプリからは表示・編集できません。必要な場合は、信頼できる所有者情報をもとにデプロイ前に手動で移行してください。
 
 ```sh
 npx wrangler d1 migrations apply shunei --remote
 npm run deploy
 ```
+
+アプリの **ログアウト** はアプリのセッションCookieを削除します。Google自体のログイン状態は終了しないため、再ログイン時にGoogleアカウント選択を求められないことがあります。
 
 ## 使い方
 
@@ -58,5 +63,8 @@ npm run deploy
 - 現在選択中の問題と出題方向はブラウザーの `localStorage` に保存され、次回開いたときに復元されます。
 - 「問題を管理」で日本語・英語の問題を登録、編集、削除できます。
 - 管理画面の「CSVをエクスポート」で問題とチェック状態をダウンロードできます。「CSVをインポート」は `japanese`, `english`, `checked` 列の CSV を読み込み、現在の問題を全置換します。置換前に確認が表示されます。UTF-8 BOM、カンマ・引用符・セル内改行に対応しています。
-- 問題はログインメールアドレスを正規化してSHA-256でハッシュ化した値ごとに `problems` テーブルへ保存され、別ユーザーの問題は表示・変更できません。既存のユーザー未割り当て問題は、マイグレーション後に最初にAPIへアクセスしたユーザーへ一括で引き継がれます。
+- 問題はGoogleのOIDC `sub` ごとに `problems` テーブルへ保存され、別ユーザーの問題は表示・変更できません。メールアドレスは認証時に要求・保存しません。
 - 未チェックの問題に絞り込めます。
+
+
+https://shunei.chibat.workers.dev/auth/callback

@@ -16,6 +16,12 @@ type Tab = "practice" | "manage";
 const CURRENT_PROBLEM_STORAGE_KEY = "shunei.currentProblemId";
 const REVERSE_MODE_STORAGE_KEY = "shunei.reverseMode";
 
+class HttpError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
@@ -26,7 +32,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(body?.error || `通信に失敗しました (${response.status})`);
+    throw new HttpError(body?.error || `通信に失敗しました (${response.status})`, response.status);
   }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
@@ -41,6 +47,7 @@ export function LoadingIndicator(_handle: Handle) {
 }
 
 export function App(handle: Handle) {
+  let authenticated = false;
   let problems: Problem[] = [];
   let tab: Tab = "practice";
   let currentIndex = 0;
@@ -129,6 +136,26 @@ export function App(handle: Handle) {
       return null;
     } finally {
       loading = false;
+      handle.update();
+    }
+  }
+
+  async function initialize() {
+    loading = true;
+    handle.update();
+    try {
+      await request<{ authenticated: boolean }>("/api/session");
+      authenticated = true;
+      await loadProblems();
+    } catch (caught) {
+      authenticated = false;
+      loading = false;
+      error =
+        caught instanceof HttpError && caught.status === 401
+          ? ""
+          : caught instanceof Error
+            ? caught.message
+            : "ログイン状態を確認できませんでした。";
       handle.update();
     }
   }
@@ -390,6 +417,7 @@ export function App(handle: Handle) {
       target instanceof HTMLElement &&
       (target.isContentEditable || target.matches("input, textarea, select"));
     if (
+      !authenticated ||
       tab !== "practice" ||
       isEditingText ||
       event.defaultPrevented ||
@@ -428,7 +456,7 @@ export function App(handle: Handle) {
       window.removeEventListener("keydown", handleKeyDown);
       stopSpeech();
     }, { once: true });
-    void loadProblems();
+    void initialize();
   });
 
   return () => (
@@ -447,12 +475,20 @@ export function App(handle: Handle) {
           <span class="brand-name">瞬間英作文<span class="brand-dot">.</span></span>
         </a>
         <div class="topbar-right">
-          <a class="logout-link" href="/cdn-cgi/access/logout">ログアウト</a>
-          <div class="avatar">S</div>
+          {authenticated ? (
+            <>
+              <a class="logout-link" href="/auth/logout" data-rmx-document>ログアウト</a>
+              <div class="avatar">S</div>
+            </>
+          ) : (
+            <a class="logout-link" href="/auth/login" data-rmx-document>Googleでログイン</a>
+          )}
         </div>
       </header>
 
       <main>
+        {authenticated ? (
+          <>
         <nav class="tabs" aria-label="メインメニュー">
           <button
             type="button"
@@ -734,6 +770,22 @@ export function App(handle: Handle) {
             )}
             {!loading && currentProblem() && (
               <div class="practice-tip"><span class="tip-star">✳</span> まず声に出してから、答えを確認してみましょう。</div>
+            )}
+          </section>
+        )}
+          </>
+        ) : (
+          <section class="login-layout">
+            {loading ? (
+              <div class="empty-card"><span class="loader" />ログイン状態を確認しています…</div>
+            ) : (
+              <div class="login-card">
+                <p class="eyebrow">YOUR OWN SENTENCES, YOUR OWN PACE</p>
+                <h1>瞬間英作文を始めましょう</h1>
+                <p>問題データを利用するにはGoogleアカウントでログインしてください。</p>
+                {error && <div class="feedback error" role="alert">{error}</div>}
+                <a class="button button-primary" href="/auth/login" data-rmx-document>Googleでログイン <span class="button-arrow">→</span></a>
+              </div>
             )}
           </section>
         )}

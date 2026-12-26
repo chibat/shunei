@@ -1,10 +1,12 @@
-import { createRemoteJWKSet, errors, jwtVerify } from "jose";
+import { createRemoteJWKSet, errors, jwtVerify, SignJWT } from "jose";
 
 interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
-  CF_ACCESS_TEAM_DOMAIN?: string;
-  CF_ACCESS_AUD?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_REDIRECT_URI?: string;
+  SESSION_SECRET?: string;
 }
 
 interface ProblemRow {
@@ -28,8 +30,22 @@ interface ImportedProblem extends ProblemInput {
   checked: boolean;
 }
 
+interface GoogleIdentity {
+  googleId: string;
+}
+
+interface OAuthStateRow {
+  nonce: string;
+  code_verifier: string;
+}
+
 const MAX_IMPORTED_PROBLEMS = 5000;
-const remoteJwks = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
+const GOOGLE_ISSUERS = ["https://accounts.google.com", "accounts.google.com"];
+const googleJwks = createRemoteJWKSet(new URL("https://www.googleapis.com/oauth2/v3/certs"));
+const OAUTH_STATE_COOKIE = "shunei_oauth_state";
+const SESSION_COOKIE = "shunei_session";
+const OAUTH_STATE_TTL_SECONDS = 10 * 60;
+const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 function jsonError(message: string, status: number): Response {
   return Response.json({ error: message }, { status });
@@ -39,90 +55,343 @@ function toProblem(row: ProblemRow): Problem {
   return { ...row, checked: row.checked === 1 };
 }
 
-function accessIssuer(teamDomain: string): string | null {
-  try {
-    const url = new URL(teamDomain);
-    if (
-      url.protocol !== "https:" ||
-      !url.hostname.endsWith(".cloudflareaccess.com") ||
-      url.pathname !== "/" ||
-      url.search ||
-      url.hash
-    ) {
-      return null;
-    }
-    return url.origin;
-  } catch {
-    return null;
-  }
-}
-
-function getRemoteJwks(issuer: string) {
-  let jwks = remoteJwks.get(issuer);
-  if (!jwks) {
-    jwks = createRemoteJWKSet(new URL("/cdn-cgi/access/certs", issuer));
-    remoteJwks.set(issuer, jwks);
-  }
-  return jwks;
-}
-
 function isLoopbackRequest(request: Request): boolean {
   const hostname = new URL(request.url).hostname;
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
 }
 
-async function authenticateAccess(request: Request, env: Env): Promise<string | Response> {
-  if (!env.CF_ACCESS_TEAM_DOMAIN || !env.CF_ACCESS_AUD) {
-    return new Response("Cloudflare Access の設定がありません。", { status: 503 });
-  }
-
-  const issuer = accessIssuer(env.CF_ACCESS_TEAM_DOMAIN);
-  if (!issuer) {
-    return new Response("Cloudflare Access のチームドメイン設定が不正です。", { status: 503 });
-  }
-
-  const token = request.headers.get("Cf-Access-Jwt-Assertion");
-  if (!token) {
-    return new Response("Cloudflare Access による認証が必要です。", { status: 403 });
-  }
+function getGoogleRedirectUri(request: Request, env: Env): string | null {
+  const localRequest = import.meta.env.DEV && isLoopbackRequest(request);
+  const configuredUri = localRequest
+    ? new URL("/auth/callback", request.url).toString()
+    : env.GOOGLE_REDIRECT_URI;
+  if (!configuredUri) return null;
 
   try {
-    const { payload } = await jwtVerify(token, getRemoteJwks(issuer), {
-      issuer,
-      audience: env.CF_ACCESS_AUD,
-    });
-    if (typeof payload.email !== "string" || payload.email.trim().length === 0) {
-      console.warn("Cloudflare Access JWT does not contain an email claim.");
-      return new Response("認証情報からメールアドレスを取得できません。", { status: 403 });
+    const url = new URL(configuredUri);
+    if (
+      (url.protocol !== "https:" && !(localRequest && url.protocol === "http:")) ||
+      url.pathname !== "/auth/callback" ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      return null;
     }
-
-    const email = payload.email.trim().toLowerCase();
-    console.info("Cloudflare Access authenticated.", { email });
-    return email;
-  } catch (caught) {
-    if (caught instanceof errors.JOSEError) {
-      if (caught.code === "ERR_JWKS_TIMEOUT") {
-        console.error("Cloudflare Access signing-key request timed out.");
-        return new Response("認証サービスがタイムアウトしました。", { status: 503 });
-      }
-      console.warn("Cloudflare Access JWT rejected.", caught.code);
-      return new Response("Cloudflare Access による認証が必要です。", { status: 403 });
-    }
-
-    console.error(
-      "Cloudflare Access signing-key verification failed.",
-      caught instanceof Error ? caught.message : "Unknown verification error",
-    );
-    return new Response("認証サービスを利用できません。", { status: 503 });
+    return url.toString();
+  } catch {
+    return null;
   }
 }
 
-async function hashEmail(email: string): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(email.trim().toLowerCase()),
+function redirectUriMatchesRequest(request: Request, redirectUri: string): boolean {
+  return new URL(redirectUri).origin === new URL(request.url).origin;
+}
+
+function sessionKey(env: Env): Uint8Array | Response {
+  if (!env.SESSION_SECRET || new TextEncoder().encode(env.SESSION_SECRET).length < 32) {
+    return new Response("SESSION_SECRET を32バイト以上で設定してください。", { status: 503 });
+  }
+  return new TextEncoder().encode(env.SESSION_SECRET);
+}
+
+function randomToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+async function sha256Base64Url(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  let binary = "";
+  for (const byte of new Uint8Array(digest)) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+function cookieValue(request: Request, name: string): string | null {
+  const cookieHeader = request.headers.get("Cookie");
+  if (!cookieHeader) return null;
+  const prefix = `${name}=`;
+  const cookie = cookieHeader.split(";").map((part) => part.trim()).find((part) => part.startsWith(prefix));
+  return cookie ? cookie.slice(prefix.length) : null;
+}
+
+function cookieHeader(request: Request, name: string, value: string, path: string, maxAge: number): string {
+  const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
+  return `${name}=${value}; Path=${path}; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure}`;
+}
+
+function redirect(url: string, cookies: string[] = []): Response {
+  const headers = new Headers({ Location: url, "Cache-Control": "no-store" });
+  for (const cookie of cookies) headers.append("Set-Cookie", cookie);
+  return new Response(null, { status: 302, headers });
+}
+
+function clearStateCookie(request: Request): string {
+  return cookieHeader(request, OAUTH_STATE_COOKIE, "", "/auth", 0);
+}
+
+function clearSessionCookie(request: Request): string {
+  return cookieHeader(request, SESSION_COOKIE, "", "/", 0);
+}
+
+function oauthError(request: Request, message: string, status: number): Response {
+  return new Response(message, {
+    status,
+    headers: {
+      "Cache-Control": "no-store",
+      "Content-Type": "text/plain; charset=utf-8",
+      "Set-Cookie": clearStateCookie(request),
+    },
+  });
+}
+
+async function beginGoogleLogin(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "GET") return jsonError("この HTTP メソッドには対応していません。", 405);
+  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
+    return new Response("Google OAuth の設定がありません。", { status: 503 });
+  }
+  const redirectUri = getGoogleRedirectUri(request, env);
+  if (!redirectUri) return new Response("Google OAuth のリダイレクトURI設定が不正です。", { status: 503 });
+  if (!redirectUriMatchesRequest(request, redirectUri)) {
+    return new Response("設定された正規URLからログインしてください。", { status: 400 });
+  }
+  const key = sessionKey(env);
+  if (key instanceof Response) return key;
+
+  const state = randomToken();
+  const nonce = randomToken();
+  const codeVerifier = randomToken() + randomToken();
+  const codeChallenge = await sha256Base64Url(codeVerifier);
+  const expiresAt = Math.floor(Date.now() / 1000) + OAUTH_STATE_TTL_SECONDS;
+  await env.DB.prepare(
+    "DELETE FROM google_oauth_states WHERE expires_at <= ?",
+  ).bind(Math.floor(Date.now() / 1000)).run();
+  await env.DB.prepare(
+    `INSERT INTO google_oauth_states (state_hash, nonce, code_verifier, expires_at)
+     VALUES (?, ?, ?, ?)`,
+  ).bind(await sha256Base64Url(state), nonce, codeVerifier, expiresAt).run();
+
+  const authorizationUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  authorizationUrl.searchParams.set("client_id", env.GOOGLE_CLIENT_ID);
+  authorizationUrl.searchParams.set("redirect_uri", redirectUri);
+  authorizationUrl.searchParams.set("response_type", "code");
+  authorizationUrl.searchParams.set("scope", "openid");
+  authorizationUrl.searchParams.set("state", state);
+  authorizationUrl.searchParams.set("nonce", nonce);
+  authorizationUrl.searchParams.set("code_challenge", codeChallenge);
+  authorizationUrl.searchParams.set("code_challenge_method", "S256");
+  authorizationUrl.searchParams.set("prompt", "select_account");
+  return redirect(
+    authorizationUrl.toString(),
+    [cookieHeader(request, OAUTH_STATE_COOKIE, state, "/auth", OAUTH_STATE_TTL_SECONDS)],
   );
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function consumeOAuthState(
+  request: Request,
+  env: Env,
+  state: string,
+): Promise<OAuthStateRow | null> {
+  const stateHash = await sha256Base64Url(state);
+  const now = Math.floor(Date.now() / 1000);
+  const row = await env.DB.prepare(
+    `SELECT nonce, code_verifier
+     FROM google_oauth_states WHERE state_hash = ? AND expires_at > ?`,
+  ).bind(stateHash, now).first<OAuthStateRow>();
+  if (!row) return null;
+  const deleted = await env.DB.prepare(
+    "DELETE FROM google_oauth_states WHERE state_hash = ? AND expires_at > ?",
+  ).bind(stateHash, now).run();
+  return deleted.meta.changes === 1 ? row : null;
+}
+
+async function exchangeGoogleCode(
+  code: string,
+  codeVerifier: string,
+  redirectUri: string,
+  clientId: string,
+  clientSecret: string,
+): Promise<string | Response> {
+  const body = new URLSearchParams({
+    client_id: clientId,
+    client_secret: clientSecret,
+    code,
+    code_verifier: codeVerifier,
+    grant_type: "authorization_code",
+    redirect_uri: redirectUri,
+  });
+
+  let response: Response;
+  try {
+    response = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+    });
+  } catch (caught) {
+    console.error("Google token exchange request failed.", caught instanceof Error ? caught.message : "Unknown error");
+    return new Response("Google認証サービスに接続できません。", { status: 503 });
+  }
+
+  let tokenResult: unknown;
+  try {
+    tokenResult = await response.json();
+  } catch {
+    console.error("Google token exchange returned invalid JSON.", response.status);
+    return new Response("Google認証サービスから不正な応答がありました。", { status: 502 });
+  }
+  if (typeof tokenResult !== "object" || tokenResult === null) {
+    console.warn("Google token exchange returned an invalid response.", response.status);
+    return new Response("Google認証に失敗しました。", { status: 401 });
+  }
+  if (!response.ok) {
+    const errorCode = "error" in tokenResult && typeof tokenResult.error === "string"
+      ? tokenResult.error
+      : "unknown";
+    const errorDescription =
+      "error_description" in tokenResult && typeof tokenResult.error_description === "string"
+        ? tokenResult.error_description.replace(/[\r\n]/g, " ").slice(0, 256)
+        : undefined;
+    console.warn("Google token exchange was rejected.", {
+      status: response.status,
+      errorCode,
+      errorDescription,
+    });
+    return new Response("Google認証に失敗しました。", { status: 401 });
+  }
+  const idToken = "id_token" in tokenResult ? tokenResult.id_token : undefined;
+  if (typeof idToken !== "string") {
+    console.warn("Google token response did not contain an ID token.", response.status);
+    return new Response("Google認証に失敗しました。", { status: 401 });
+  }
+  return idToken;
+}
+
+async function completeGoogleLogin(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "GET") return jsonError("この HTTP メソッドには対応していません。", 405);
+  const url = new URL(request.url);
+  if (url.searchParams.has("error")) {
+    return oauthError(request, "Google認証がキャンセルされたか、拒否されました。", 401);
+  }
+  const state = url.searchParams.get("state");
+  const code = url.searchParams.get("code");
+  if (!state || !code || cookieValue(request, OAUTH_STATE_COOKIE) !== state) {
+    return oauthError(request, "OAuth state を検証できませんでした。最初からやり直してください。", 400);
+  }
+  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
+    return oauthError(request, "Google OAuth の設定がありません。", 503);
+  }
+  const redirectUri = getGoogleRedirectUri(request, env);
+  if (!redirectUri) return oauthError(request, "Google OAuth のリダイレクトURI設定が不正です。", 503);
+  if (!redirectUriMatchesRequest(request, redirectUri)) {
+    return oauthError(request, "ログインを開始したURLと認証コールバックURLが一致しません。", 400);
+  }
+  const key = sessionKey(env);
+  if (key instanceof Response) return oauthError(request, "SESSION_SECRET の設定が不正です。", 503);
+
+  const transaction = await consumeOAuthState(request, env, state);
+  if (!transaction) {
+    return oauthError(request, "OAuth state の有効期限が切れました。最初からやり直してください。", 400);
+  }
+  const idToken = await exchangeGoogleCode(
+    code,
+    transaction.code_verifier,
+    redirectUri,
+    env.GOOGLE_CLIENT_ID,
+    env.GOOGLE_CLIENT_SECRET,
+  );
+  if (idToken instanceof Response) {
+    idToken.headers.append("Set-Cookie", clearStateCookie(request));
+    return idToken;
+  }
+
+  let identity: GoogleIdentity;
+  try {
+    const { payload } = await jwtVerify(idToken, googleJwks, {
+      issuer: GOOGLE_ISSUERS,
+      audience: env.GOOGLE_CLIENT_ID,
+    });
+    if (
+      typeof payload.sub !== "string" ||
+      payload.sub.length === 0 ||
+      payload.nonce !== transaction.nonce
+    ) {
+      return oauthError(request, "Googleアカウント情報を検証できませんでした。", 401);
+    }
+    identity = { googleId: payload.sub };
+  } catch (caught) {
+    if (caught instanceof errors.JOSEError) {
+      console.warn("Google ID token rejected.", caught.code);
+      return oauthError(request, "Google ID token を検証できませんでした。", 401);
+    }
+    console.error("Google ID token verification failed.", caught instanceof Error ? caught.message : "Unknown error");
+    return oauthError(request, "Google認証を完了できませんでした。", 503);
+  }
+
+  const origin = new URL(request.url).origin;
+  const session = await new SignJWT({})
+    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setSubject(identity.googleId)
+    .setIssuer(origin)
+    .setAudience(origin)
+    .setIssuedAt()
+    .setExpirationTime(Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS)
+    .sign(key);
+  console.info("Google OAuth authenticated.");
+  return redirect(
+    new URL("/", request.url).toString(),
+    [
+      cookieHeader(request, SESSION_COOKIE, session, "/", SESSION_TTL_SECONDS),
+      clearStateCookie(request),
+    ],
+  );
+}
+
+async function readSession(request: Request, env: Env): Promise<GoogleIdentity | null | Response> {
+  const token = cookieValue(request, SESSION_COOKIE);
+  if (!token) return null;
+  const key = sessionKey(env);
+  if (key instanceof Response) return key;
+  const origin = new URL(request.url).origin;
+  try {
+    const { payload } = await jwtVerify(token, key, {
+      algorithms: ["HS256"],
+      issuer: origin,
+      audience: origin,
+    });
+    if ("email" in payload) {
+      return Response.json(
+        { error: "ログインし直してください。" },
+        {
+          status: 401,
+          headers: {
+            "Cache-Control": "no-store",
+            "Set-Cookie": clearSessionCookie(request),
+          },
+        },
+      );
+    }
+    if (typeof payload.sub !== "string" || payload.sub.length === 0) return null;
+    return { googleId: payload.sub };
+  } catch (caught) {
+    if (caught instanceof errors.JOSEError) return null;
+    console.error("App session verification failed.", caught instanceof Error ? caught.message : "Unknown error");
+    return new Response("ログイン状態を確認できませんでした。", { status: 503 });
+  }
+}
+
+async function handleAuthRoute(request: Request, env: Env): Promise<Response> {
+  const { pathname } = new URL(request.url);
+  if (pathname === "/auth/login") return beginGoogleLogin(request, env);
+  if (pathname === "/auth/callback") return completeGoogleLogin(request, env);
+  if (pathname === "/auth/logout") {
+    if (request.method !== "GET") return jsonError("この HTTP メソッドには対応していません。", 405);
+    return redirect(new URL("/", request.url).toString(), [clearSessionCookie(request)]);
+  }
+  return new Response("ページが見つかりません。", { status: 404 });
 }
 
 function parseProblemInput(body: unknown): ProblemInput | null {
@@ -219,14 +488,12 @@ async function readProblemInput(request: Request): Promise<ProblemInput | null> 
   return parseProblemInput(await request.json().catch(() => null));
 }
 
-async function handleApi(request: Request, env: Env, emailHash: string): Promise<Response> {
+async function handleApi(
+  request: Request,
+  env: Env,
+  identity: GoogleIdentity,
+): Promise<Response> {
   const { pathname } = new URL(request.url);
-
-  await env.DB.prepare(
-    "UPDATE problems SET user_email_hash = ? WHERE user_email_hash IS NULL",
-  )
-    .bind(emailHash)
-    .run();
 
   if (pathname === "/api/problems/import") {
     if (request.method !== "POST") {
@@ -239,15 +506,15 @@ async function handleApi(request: Request, env: Env, emailHash: string): Promise
     }
 
     await env.DB.batch([
-      env.DB.prepare("DELETE FROM problems WHERE user_email_hash = ?").bind(emailHash),
+      env.DB.prepare("DELETE FROM problems WHERE google_id = ?").bind(identity.googleId),
       env.DB.prepare(
-        `INSERT INTO problems (user_email_hash, japanese, english, checked)
+        `INSERT INTO problems (google_id, japanese, english, checked)
          SELECT ?,
                 json_extract(value, '$.japanese'),
                 json_extract(value, '$.english'),
                 json_extract(value, '$.checked')
          FROM json_each(?)`,
-      ).bind(emailHash, JSON.stringify(imported)),
+      ).bind(identity.googleId, JSON.stringify(imported)),
     ]);
     return Response.json({ imported: imported.length });
   }
@@ -260,8 +527,8 @@ async function handleApi(request: Request, env: Env, emailHash: string): Promise
     if (request.method === "GET") {
       const { results } = await env.DB.prepare(
         `SELECT id, japanese, english, created_at, checked
-         FROM problems WHERE user_email_hash = ? ORDER BY id ASC`,
-      ).bind(emailHash).all<ProblemRow>();
+         FROM problems WHERE google_id = ? ORDER BY id ASC`,
+      ).bind(identity.googleId).all<ProblemRow>();
       return Response.json(results.map(toProblem));
     }
 
@@ -269,15 +536,15 @@ async function handleApi(request: Request, env: Env, emailHash: string): Promise
     if (!input) return jsonError("日本語・英語は必須です。入力内容も確認してください。", 400);
 
     const result = await env.DB.prepare(
-      "INSERT INTO problems (user_email_hash, japanese, english) VALUES (?, ?, ?)",
+      "INSERT INTO problems (google_id, japanese, english) VALUES (?, ?, ?)",
     )
-      .bind(emailHash, input.japanese, input.english)
+      .bind(identity.googleId, input.japanese, input.english)
       .run();
     const problem = await env.DB.prepare(
       `SELECT id, japanese, english, created_at, checked
-       FROM problems WHERE id = ? AND user_email_hash = ?`,
+       FROM problems WHERE id = ? AND google_id = ?`,
     )
-      .bind(result.meta.last_row_id, emailHash)
+      .bind(result.meta.last_row_id, identity.googleId)
       .first<ProblemRow>();
     if (!problem) return jsonError("登録した問題を取得できませんでした。", 500);
     return Response.json(toProblem(problem), { status: 201 });
@@ -300,17 +567,17 @@ async function handleApi(request: Request, env: Env, emailHash: string): Promise
     }
 
     const result = await env.DB.prepare(
-      "UPDATE problems SET checked = ? WHERE id = ? AND user_email_hash = ?",
+      "UPDATE problems SET checked = ? WHERE id = ? AND google_id = ?",
     )
-      .bind(checked ? 1 : 0, id, emailHash)
+      .bind(checked ? 1 : 0, id, identity.googleId)
       .run();
     if (result.meta.changes === 0) return jsonError("問題が見つかりません。", 404);
 
     const problem = await env.DB.prepare(
       `SELECT id, japanese, english, created_at, checked
-       FROM problems WHERE id = ? AND user_email_hash = ?`,
+       FROM problems WHERE id = ? AND google_id = ?`,
     )
-      .bind(id, emailHash)
+      .bind(id, identity.googleId)
       .first<ProblemRow>();
     if (!problem) return jsonError("更新した問題を取得できませんでした。", 500);
     return Response.json(toProblem(problem));
@@ -322,17 +589,17 @@ async function handleApi(request: Request, env: Env, emailHash: string): Promise
 
     const result = await env.DB.prepare(
       `UPDATE problems SET japanese = ?, english = ?
-       WHERE id = ? AND user_email_hash = ?`,
+       WHERE id = ? AND google_id = ?`,
     )
-      .bind(input.japanese, input.english, id, emailHash)
+      .bind(input.japanese, input.english, id, identity.googleId)
       .run();
     if (result.meta.changes === 0) return jsonError("問題が見つかりません。", 404);
 
     const problem = await env.DB.prepare(
       `SELECT id, japanese, english, created_at, checked
-       FROM problems WHERE id = ? AND user_email_hash = ?`,
+       FROM problems WHERE id = ? AND google_id = ?`,
     )
-      .bind(id, emailHash)
+      .bind(id, identity.googleId)
       .first<ProblemRow>();
     if (!problem) return jsonError("更新した問題を取得できませんでした。", 500);
     return Response.json(toProblem(problem));
@@ -340,8 +607,8 @@ async function handleApi(request: Request, env: Env, emailHash: string): Promise
 
   if (request.method === "DELETE") {
     const result = await env.DB.prepare(
-      "DELETE FROM problems WHERE id = ? AND user_email_hash = ?",
-    ).bind(id, emailHash).run();
+      "DELETE FROM problems WHERE id = ? AND google_id = ?",
+    ).bind(id, identity.googleId).run();
     if (result.meta.changes === 0) return jsonError("問題が見つかりません。", 404);
     return new Response(null, { status: 204 });
   }
@@ -351,18 +618,27 @@ async function handleApi(request: Request, env: Env, emailHash: string): Promise
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    let email: string;
-    if (import.meta.env.DEV && isLoopbackRequest(request)) {
-      email = "local-development";
-    } else {
-      const authenticationResult = await authenticateAccess(request, env);
-      if (authenticationResult instanceof Response) return authenticationResult;
-      email = authenticationResult;
+    const { pathname } = new URL(request.url);
+    if (pathname.startsWith("/auth/")) return handleAuthRoute(request, env);
+
+    if (pathname === "/api/session") {
+      if (request.method !== "GET") {
+        return jsonError("この HTTP メソッドには対応していません。", 405);
+      }
+      const identity = await readSession(request, env);
+      if (identity instanceof Response) return identity;
+      if (!identity) return jsonError("ログインしてください。", 401);
+      return Response.json(
+        { authenticated: true },
+        { headers: { "Cache-Control": "no-store" } },
+      );
     }
 
-    const { pathname } = new URL(request.url);
     if (pathname.startsWith("/api/")) {
-      return handleApi(request, env, await hashEmail(email));
+      const identity = await readSession(request, env);
+      if (identity instanceof Response) return identity;
+      if (!identity) return jsonError("ログインしてください。", 401);
+      return handleApi(request, env, identity);
     }
     return env.ASSETS.fetch(request);
   },
