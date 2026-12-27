@@ -199,6 +199,7 @@ footer span:last-child { font-size: 8px; letter-spacing: .13em; }
   .ai-generator-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .ai-generator-form .ai-topic-field { grid-column: 1 / -1; }
   .ai-generator-form > .button { grid-column: 1 / -1; }
+  .answer-content { align-items: flex-start; flex-direction: column; gap: 5px; }
   .question-card { padding: 20px; }
   .practice-layout, .manage-layout { padding-top: 27px; }
 }

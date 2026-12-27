@@ -646,8 +646,6 @@ export function App(handle: Handle) {
         {!authenticated && (
           <section class="public-preview-banner">
             <div>
-              <p class="eyebrow">PUBLIC PREVIEW</p>
-              <h2>プリセット10問</h2>
               <p>ログインせずに練習できます。ログインすると、自分の英作文問題を登録・編集して、チェック内容も保存できます。</p>
               {error && <div class="feedback error" role="alert">{error}</div>}
             </div>
@@ -866,8 +864,7 @@ export function App(handle: Handle) {
           <section class="practice-layout">
             <div class="practice-heading">
               <div>
-                <p class="eyebrow">{authenticated ? "YOUR DAILY PRACTICE" : "PUBLIC PREVIEW · 10 QUESTIONS"}</p>
-                <h2>{authenticated ? "英作文の練習" : "プリセットで英作文の練習"}</h2>
+                <h2>英作文の練習</h2>
               </div>
               {problems.length > 0 && (
                 <div class="practice-controls">
