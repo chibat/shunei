@@ -16,6 +16,7 @@ type Tab = "practice" | "manage";
 
 const CURRENT_PROBLEM_STORAGE_KEY = "shunei.currentProblemId";
 const PRESET_CURRENT_PROBLEM_STORAGE_KEY = "shunei.presetCurrentProblemId";
+const PRESET_CHECKED_IDS_STORAGE_KEY = "shunei.presetCheckedIds";
 const REVERSE_MODE_STORAGE_KEY = "shunei.reverseMode";
 
 class HttpError extends Error {
@@ -97,6 +98,26 @@ export function App(handle: Handle) {
     }
   }
 
+  function readPresetCheckedIds(): Set<number> {
+    try {
+      const saved = window.localStorage.getItem(PRESET_CHECKED_IDS_STORAGE_KEY);
+      if (!saved) return new Set();
+      const parsed: unknown = JSON.parse(saved);
+      if (!Array.isArray(parsed)) throw new Error("Invalid saved preset check state");
+      const ids: number[] = [];
+      for (const id of parsed) {
+        if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1 || id > 10) {
+          throw new Error("Invalid saved preset check state");
+        }
+        ids.push(id);
+      }
+      return new Set(ids);
+    } catch {
+      error = "プリセットのチェック状態を読み込めませんでした。";
+      return new Set();
+    }
+  }
+
   function saveCurrentProblem() {
     try {
       const problem = currentProblem();
@@ -132,8 +153,13 @@ export function App(handle: Handle) {
     handle.update();
     try {
       const loaded = await request<Problem[]>(endpoint);
-      problems = loaded;
       error = "";
+      if (endpoint === "/api/presets") {
+        const checkedIds = readPresetCheckedIds();
+        problems = loaded.map((problem) => ({ ...problem, checked: checkedIds.has(problem.id) }));
+      } else {
+        problems = loaded;
+      }
       if (!hasRestoredLocalState) {
         reverseMode = readSavedReverseMode();
         saveReverseMode();
@@ -436,6 +462,30 @@ export function App(handle: Handle) {
     const optimisticProblems = problems.map((item) =>
       item.id === problem.id ? { ...item, checked } : item,
     );
+    if (!authenticated) {
+      try {
+        window.localStorage.setItem(
+          PRESET_CHECKED_IDS_STORAGE_KEY,
+          JSON.stringify(optimisticProblems.filter((item) => item.checked).map((item) => item.id)),
+        );
+      } catch {
+        error = "プリセットのチェック状態を保存できませんでした。";
+        handle.update();
+        return;
+      }
+      problems = optimisticProblems;
+      error = "";
+      if (uncheckedOnly && checked) {
+        const visibleAfterUpdate = optimisticProblems.filter((item) => !item.checked);
+        currentIndex = Math.min(previousIndex, Math.max(0, visibleAfterUpdate.length - 1));
+        stopSpeech();
+        showAnswer = false;
+        saveCurrentProblem();
+      }
+      handle.update();
+      return;
+    }
+
     problems = optimisticProblems;
     savingCheckId = problem.id;
     error = "";
@@ -506,7 +556,6 @@ export function App(handle: Handle) {
         speakAnswer();
         break;
       case "n": {
-        if (!authenticated) return;
         const problem = currentProblem();
         if (!showAnswer || !problem || savingCheckId === problem.id) return;
         event.preventDefault();
@@ -839,23 +888,21 @@ export function App(handle: Handle) {
                       英 → 日
                     </button>
                   </div>
-                  {authenticated && (
-                    <label class="unchecked-filter">
-                      <input
-                        type="checkbox"
-                        checked={uncheckedOnly}
-                        mix={on("change", (event) => {
-                          uncheckedOnly = event.currentTarget.checked;
-                          stopSpeech();
-                          currentIndex = 0;
-                          showAnswer = false;
-                          saveCurrentProblem();
-                          handle.update();
-                        })}
-                      />
-                      <span>未チェックのみ</span>
-                    </label>
-                  )}
+                  <label class="unchecked-filter">
+                    <input
+                      type="checkbox"
+                      checked={uncheckedOnly}
+                      mix={on("change", (event) => {
+                        uncheckedOnly = event.currentTarget.checked;
+                        stopSpeech();
+                        currentIndex = 0;
+                        showAnswer = false;
+                        saveCurrentProblem();
+                        handle.update();
+                      })}
+                    />
+                    <span>未チェックのみ</span>
+                  </label>
                 </div>
               )}
             </div>
@@ -896,7 +943,7 @@ export function App(handle: Handle) {
                     <span class="answer-placeholder"><span />答えはまだ表示されていません</span>
                   )}
                 </div>
-                {authenticated && showAnswer && (
+                {showAnswer && (
                   <label class="answer-check">
                     <input
                       type="checkbox"
@@ -930,14 +977,14 @@ export function App(handle: Handle) {
               <div class="empty-card">
                 <span class="empty-icon">✳</span>
                 <h3>
-                  {!authenticated
+                  {!authenticated && problems.length === 0
                     ? "プリセットを読み込めませんでした"
                     : problems.length === 0
                       ? "問題を登録して始めましょう"
                       : "未チェックの問題はありません"}
                 </h3>
                 <p>
-                  {!authenticated
+                  {!authenticated && problems.length === 0
                     ? "時間をおいて再読み込みしてください。"
                     : problems.length === 0
                       ? "管理画面から自分の例文を追加できます。"
