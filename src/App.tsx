@@ -608,8 +608,6 @@ export function App(handle: Handle) {
       </header>
 
       <main>
-        {authenticated && (
-          <>
         <nav class="tabs" aria-label="メインメニュー">
           <button
             type="button"
@@ -621,14 +619,20 @@ export function App(handle: Handle) {
           <button
             type="button"
             class={tab === "manage" ? "tab active" : "tab"}
-            mix={on("click", () => changeTab("manage"))}
+            mix={on("click", () => {
+              if (!authenticated) {
+                window.location.assign("/auth/login");
+                return;
+              }
+              changeTab("manage");
+            })}
           >
             <span class="tab-icon">02</span> 問題を管理
-            <span class="tab-count">{problems.length}</span>
+            {authenticated && <span class="tab-count">{problems.length}</span>}
           </button>
         </nav>
 
-        {(error || notice) && (
+        {authenticated && (error || notice) && (
           <div class={error ? "feedback error" : "feedback success"} role="status">
             <span>{error || notice}</span>
             {error && (
@@ -637,8 +641,6 @@ export function App(handle: Handle) {
               </button>
             )}
           </div>
-        )}
-          </>
         )}
 
         {!authenticated && (
