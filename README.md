@@ -19,6 +19,14 @@ npx wrangler d1 create shunei
 npx wrangler d1 migrations apply shunei --local
 ```
 
+新しいD1データベースを作成する場合は、既存migrationを順番に適用する代わりに、現在のスキーマをまとめた [`schema.sql`](./schema.sql) を一度だけ実行できます。これは**空の新規DB専用**です。既存のローカル／本番DBには実行しないでください。これまでのmigration履歴も記録するため、その後も通常どおり新しいmigrationを追加して適用できます。
+
+```sh
+npx wrangler d1 execute shunei --local --file=./schema.sql
+```
+
+既存DBは引き続き `npx wrangler d1 migrations apply shunei --local`（本番は `--remote`）で管理します。新しいmigrationを追加したときは、空DB用の [`schema.sql`](./schema.sql) にも最終スキーマとmigration履歴を反映してください。
+
 ローカルでGoogle認証を試すには、Google Cloud Consoleに `http://localhost:5173/auth/callback` を承認済みリダイレクトURIとして登録し、`.dev.vars.example` を `.dev.vars` にコピーしてOAuthクライアントID・シークレットと32バイト以上の `SESSION_SECRET` を設定します。既存の `.dev.vars` がある場合は上書きせず、必要な値を追記してください。Google OAuth同意画面がテスト中の場合は、ログインするGoogleアカウントをテストユーザーに追加してください。
 
 ## 開発
