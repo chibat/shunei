@@ -42,6 +42,14 @@ interface ProblemGenerationInput {
   count: number;
 }
 
+interface ProblemSet {
+  id: number;
+  name: string;
+  created_at: string;
+  problem_ids: number[];
+  problem_count: number;
+}
+
 const PRESET_PROBLEMS: ProblemInput[] = [
   { japanese: "私は毎朝コーヒーを飲みます。", english: "I drink coffee every morning." },
   { japanese: "彼女は今、夕食を作っています。", english: "She is cooking dinner now." },
@@ -449,6 +457,27 @@ function parseProblemInput(body: unknown): ProblemInput | null {
   return { japanese, english };
 }
 
+function parseProblemSetInput(body: unknown): { name: string } | null {
+  if (typeof body !== "object" || body === null) return null;
+  const input = body as Record<string, unknown>;
+  if (typeof input.name !== "string") return null;
+  const name = input.name.trim();
+  if (name.length === 0 || name.length > 100) return null;
+  return { name };
+}
+
+function parseProblemIdsInput(body: unknown): number[] | null {
+  if (typeof body !== "object" || body === null) return null;
+  const input = body as Record<string, unknown>;
+  if (!Array.isArray(input.problem_ids) || input.problem_ids.length > 5000) return null;
+  const ids: number[] = [];
+  for (const id of input.problem_ids) {
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) return null;
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
 function parseImportCsv(csv: string): ImportedProblem[] | null {
   const source = csv.startsWith("\uFEFF") ? csv.slice(1) : csv;
   const rows: string[][] = [];
@@ -689,6 +718,118 @@ async function handleApi(
   identity: GoogleIdentity,
 ): Promise<Response> {
   const { pathname } = new URL(request.url);
+
+  if (pathname === "/api/problem-sets") {
+    await ensureUserPresetProblems(env, identity.googleId);
+    if (request.method === "GET") {
+      const { results } = await env.DB.prepare(
+        `SELECT id, name, created_at
+         FROM problem_sets WHERE google_id = ? ORDER BY id ASC`,
+      ).bind(identity.googleId).all<{ id: number; name: string; created_at: string }>();
+      const sets: ProblemSet[] = [];
+      for (const set of results) {
+        const items = await env.DB.prepare(
+          `SELECT problem_id
+           FROM problem_set_items
+           WHERE problem_set_id = ?
+           ORDER BY problem_id ASC`,
+        ).bind(set.id).all<{ problem_id: number }>();
+        const problemIds = items.results.map((item) => item.problem_id);
+        sets.push({ ...set, problem_ids: problemIds, problem_count: problemIds.length });
+      }
+      return Response.json(sets);
+    }
+
+    if (request.method === "POST") {
+      const input = parseProblemSetInput(await request.json().catch(() => null));
+      if (!input) return jsonError("問題集名を確認してください。", 400);
+      const result = await env.DB.prepare(
+        "INSERT INTO problem_sets (google_id, name) VALUES (?, ?)",
+      ).bind(identity.googleId, input.name).run();
+      const set = await env.DB.prepare(
+        `SELECT id, name, created_at
+         FROM problem_sets WHERE id = ? AND google_id = ?`,
+      ).bind(result.meta.last_row_id, identity.googleId)
+        .first<{ id: number; name: string; created_at: string }>();
+      if (!set) return jsonError("問題集を登録できませんでした。", 500);
+      return Response.json({ ...set, problem_ids: [], problem_count: 0 }, { status: 201 });
+    }
+
+    return jsonError("この HTTP メソッドには対応していません。", 405);
+  }
+
+  const setMatch = pathname.match(/^\/api\/problem-sets\/(\d+)$/);
+  if (setMatch) {
+    const setId = Number(setMatch[1]);
+    if (!Number.isSafeInteger(setId) || setId < 1) {
+      return jsonError("問題集 ID が不正です。", 400);
+    }
+
+    if (request.method === "PUT") {
+      const input = parseProblemSetInput(await request.json().catch(() => null));
+      if (!input) return jsonError("問題集名を確認してください。", 400);
+      const result = await env.DB.prepare(
+        "UPDATE problem_sets SET name = ? WHERE id = ? AND google_id = ?",
+      ).bind(input.name, setId, identity.googleId).run();
+      if (result.meta.changes === 0) return jsonError("問題集が見つかりません。", 404);
+      const set = await env.DB.prepare(
+        `SELECT id, name, created_at
+         FROM problem_sets WHERE id = ? AND google_id = ?`,
+      ).bind(setId, identity.googleId)
+        .first<{ id: number; name: string; created_at: string }>();
+      if (!set) return jsonError("更新した問題集を取得できませんでした。", 500);
+      const items = await env.DB.prepare(
+        "SELECT problem_id FROM problem_set_items WHERE problem_set_id = ?",
+      ).bind(setId).all<{ problem_id: number }>();
+      const problemIds = items.results.map((item) => item.problem_id);
+      return Response.json({ ...set, problem_ids: problemIds, problem_count: problemIds.length });
+    }
+
+    if (request.method === "DELETE") {
+      const result = await env.DB.prepare(
+        "DELETE FROM problem_sets WHERE id = ? AND google_id = ?",
+      ).bind(setId, identity.googleId).run();
+      if (result.meta.changes === 0) return jsonError("問題集が見つかりません。", 404);
+      return new Response(null, { status: 204 });
+    }
+
+    return jsonError("この HTTP メソッドには対応していません。", 405);
+  }
+
+  const setItemsMatch = pathname.match(/^\/api\/problem-sets\/(\d+)\/problems$/);
+  if (setItemsMatch) {
+    if (request.method !== "PUT") {
+      return jsonError("この HTTP メソッドには対応していません。", 405);
+    }
+    const setId = Number(setItemsMatch[1]);
+    if (!Number.isSafeInteger(setId) || setId < 1) {
+      return jsonError("問題集 ID が不正です。", 400);
+    }
+    const problemIds = parseProblemIdsInput(await request.json().catch(() => null));
+    if (!problemIds) return jsonError("問題の選択内容が不正です。", 400);
+    const set = await env.DB.prepare(
+      "SELECT id FROM problem_sets WHERE id = ? AND google_id = ?",
+    ).bind(setId, identity.googleId).first<{ id: number }>();
+    if (!set) return jsonError("問題集が見つかりません。", 404);
+
+    const statements = [
+      env.DB.prepare("DELETE FROM problem_set_items WHERE problem_set_id = ?").bind(setId),
+    ];
+    for (const problemId of problemIds) {
+      statements.push(
+        env.DB.prepare(
+          `INSERT INTO problem_set_items (problem_set_id, problem_id)
+           SELECT ?, id FROM problems WHERE id = ? AND google_id = ?`,
+        ).bind(setId, problemId, identity.googleId),
+      );
+    }
+    await env.DB.batch(statements);
+    const items = await env.DB.prepare(
+      "SELECT problem_id FROM problem_set_items WHERE problem_set_id = ? ORDER BY problem_id ASC",
+    ).bind(setId).all<{ problem_id: number }>();
+    const ids = items.results.map((item) => item.problem_id);
+    return Response.json({ problem_ids: ids, problem_count: ids.length });
+  }
 
   if (pathname === "/api/problems/generate") {
     return generateProblems(request, env, identity.googleId);

@@ -36,6 +36,28 @@ CREATE TABLE ai_generation_usage (
   PRIMARY KEY (google_id, usage_date)
 );
 
+CREATE TABLE problem_sets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  google_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (google_id) REFERENCES user_accounts(google_id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_problem_sets_google_id
+ON problem_sets(google_id, id);
+
+CREATE TABLE problem_set_items (
+  problem_set_id INTEGER NOT NULL,
+  problem_id INTEGER NOT NULL,
+  PRIMARY KEY (problem_set_id, problem_id),
+  FOREIGN KEY (problem_set_id) REFERENCES problem_sets(id) ON DELETE CASCADE,
+  FOREIGN KEY (problem_id) REFERENCES problems(id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_problem_set_items_problem_id
+ON problem_set_items(problem_id);
+
 -- Register the migrations represented by this baseline so future migrations
 -- can continue to be applied with Wrangler without replaying the old schema.
 CREATE TABLE d1_migrations (
@@ -53,4 +75,5 @@ INSERT INTO d1_migrations (id, name) VALUES
   (6, '0006_add_google_oauth_states.sql'),
   (7, '0007_add_user_accounts.sql'),
   (8, '0008_add_ai_generation_usage.sql'),
-  (9, '0009_remove_user_email_hash.sql');
+  (9, '0009_remove_user_email_hash.sql'),
+  (10, '0010_create_problem_sets.sql');

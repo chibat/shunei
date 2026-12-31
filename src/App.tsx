@@ -13,11 +13,19 @@ type Problem = {
 type ProblemDraft = Pick<Problem, "japanese" | "english">;
 type ProblemSuggestion = ProblemDraft;
 type Tab = "practice" | "manage";
+type ProblemSet = {
+  id: number;
+  name: string;
+  created_at: string;
+  problem_ids: number[];
+  problem_count: number;
+};
 
 const CURRENT_PROBLEM_STORAGE_KEY = "shunei.currentProblemId";
 const PRESET_CURRENT_PROBLEM_STORAGE_KEY = "shunei.presetCurrentProblemId";
 const PRESET_CHECKED_IDS_STORAGE_KEY = "shunei.presetCheckedIds";
 const REVERSE_MODE_STORAGE_KEY = "shunei.reverseMode";
+const SELECTED_PROBLEM_SET_STORAGE_KEY = "shunei.selectedProblemSetId";
 
 class HttpError extends Error {
   constructor(message: string, readonly status: number) {
@@ -73,9 +81,20 @@ export function App(handle: Handle) {
   let aiSuggestions: ProblemSuggestion[] = [];
   let aiSaved: boolean[] = [];
   let aiSavingIndex: number | null = null;
+  let problemSets: ProblemSet[] = [];
+  let selectedSetId: number | null = null;
+  let hasRestoredProblemSet = false;
+  let newSetName = "";
+  let setSavingId: number | null = null;
 
   function filteredProblems() {
-    return problems.filter((problem) => !uncheckedOnly || !problem.checked);
+    const selectedSet = selectedSetId === null
+      ? null
+      : problemSets.find((set) => set.id === selectedSetId);
+    return problems.filter((problem) =>
+      (!selectedSet || selectedSet.problem_ids.includes(problem.id)) &&
+      (!uncheckedOnly || !problem.checked),
+    );
   }
 
   function currentProblem() {
@@ -148,6 +167,51 @@ export function App(handle: Handle) {
     }
   }
 
+  function readSavedSelectedSetId(): number | null {
+    try {
+      const saved = window.localStorage.getItem(SELECTED_PROBLEM_SET_STORAGE_KEY);
+      if (!saved) return null;
+      const id = Number(saved);
+      return Number.isSafeInteger(id) && id > 0 ? id : null;
+    } catch {
+      error = "選択した問題集を読み込めませんでした。";
+      return null;
+    }
+  }
+
+  function saveSelectedSetId() {
+    try {
+      if (selectedSetId === null) {
+        window.localStorage.removeItem(SELECTED_PROBLEM_SET_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(SELECTED_PROBLEM_SET_STORAGE_KEY, String(selectedSetId));
+      }
+    } catch {
+      error = "選択した問題集を保存できませんでした。";
+    }
+  }
+
+  async function loadProblemSets(): Promise<ProblemSet[] | null> {
+    if (!authenticated) return null;
+    try {
+      const loaded = await request<ProblemSet[]>("/api/problem-sets");
+      problemSets = loaded;
+      if (!problemSets.some((set) => set.id === selectedSetId)) {
+        selectedSetId = null;
+      }
+      if (!hasRestoredProblemSet) {
+        const savedSetId = readSavedSelectedSetId();
+        selectedSetId = problemSets.some((set) => set.id === savedSetId) ? savedSetId : null;
+        saveSelectedSetId();
+        hasRestoredProblemSet = true;
+      }
+      return loaded;
+    } catch (caught) {
+      error = caught instanceof Error ? caught.message : "問題集を読み込めませんでした。";
+      return null;
+    }
+  }
+
   async function loadProblems(endpoint = "/api/problems"): Promise<Problem[] | null> {
     loading = true;
     handle.update();
@@ -186,6 +250,7 @@ export function App(handle: Handle) {
       await request<{ authenticated: boolean }>("/api/session");
       authenticated = true;
       await loadProblems();
+      await loadProblemSets();
     } catch (caught) {
       authenticated = false;
       if (caught instanceof HttpError && caught.status === 401) {
@@ -518,6 +583,118 @@ export function App(handle: Handle) {
     }
   }
 
+  async function createProblemSet(event: SubmitEvent) {
+    event.preventDefault();
+    if (!newSetName.trim() || setSavingId !== null) return;
+    error = "";
+    setSavingId = -1;
+    handle.update();
+    try {
+      const created = await request<ProblemSet>("/api/problem-sets", {
+        method: "POST",
+        body: JSON.stringify({ name: newSetName }),
+      });
+      problemSets = [...problemSets, created];
+      newSetName = "";
+      notice = "問題集を作成しました。";
+    } catch (caught) {
+      error = caught instanceof Error ? caught.message : "問題集を作成できませんでした。";
+    } finally {
+      setSavingId = null;
+      handle.update();
+    }
+  }
+
+  async function renameProblemSet(set: ProblemSet) {
+    const name = window.prompt("問題集名を変更", set.name)?.trim();
+    if (!name || name === set.name || setSavingId !== null) return;
+    if (name.length > 100) {
+      error = "問題集名は100文字以内で入力してください。";
+      handle.update();
+      return;
+    }
+    error = "";
+    setSavingId = set.id;
+    handle.update();
+    try {
+      const updated = await request<ProblemSet>(`/api/problem-sets/${set.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ name }),
+      });
+      problemSets = problemSets.map((item) => item.id === updated.id ? updated : item);
+      notice = "問題集名を変更しました。";
+    } catch (caught) {
+      error = caught instanceof Error ? caught.message : "問題集名を変更できませんでした。";
+    } finally {
+      setSavingId = null;
+      handle.update();
+    }
+  }
+
+  async function deleteProblemSet(set: ProblemSet) {
+    if (!window.confirm(`「${set.name}」を削除しますか？`)) return;
+    error = "";
+    setSavingId = set.id;
+    handle.update();
+    try {
+      await request<void>(`/api/problem-sets/${set.id}`, { method: "DELETE" });
+      problemSets = problemSets.filter((item) => item.id !== set.id);
+      if (selectedSetId === set.id) {
+        selectedSetId = null;
+        saveSelectedSetId();
+        currentIndex = 0;
+      }
+      notice = "問題集を削除しました。";
+    } catch (caught) {
+      error = caught instanceof Error ? caught.message : "問題集を削除できませんでした。";
+    } finally {
+      setSavingId = null;
+      handle.update();
+    }
+  }
+
+  async function updateProblemSetMembership(set: ProblemSet, problemId: number, included: boolean) {
+    if (setSavingId !== null) return;
+    const previous = set;
+    const problemIds = included
+      ? [...set.problem_ids, problemId]
+      : set.problem_ids.filter((id) => id !== problemId);
+    const optimistic = { ...set, problem_ids: problemIds, problem_count: problemIds.length };
+    problemSets = problemSets.map((item) => item.id === set.id ? optimistic : item);
+    setSavingId = set.id;
+    error = "";
+    handle.update();
+    try {
+      const result = await request<{ problem_ids: number[]; problem_count: number }>(
+        `/api/problem-sets/${set.id}/problems`,
+        { method: "PUT", body: JSON.stringify({ problem_ids: problemIds }) },
+      );
+      const updated = { ...optimistic, ...result };
+      problemSets = problemSets.map((item) => item.id === set.id ? updated : item);
+      if (selectedSetId === set.id) {
+        currentIndex = 0;
+        showAnswer = false;
+        saveCurrentProblem();
+      }
+    } catch (caught) {
+      problemSets = problemSets.map((item) => item.id === set.id ? previous : item);
+      error = caught instanceof Error ? caught.message : "問題集の問題を更新できませんでした。";
+    } finally {
+      setSavingId = null;
+      handle.update();
+    }
+  }
+
+  function selectProblemSet(setId: number | null) {
+    stopSpeech();
+    selectedSetId = setId;
+    currentIndex = 0;
+    showAnswer = false;
+    saveSelectedSetId();
+    saveCurrentProblem();
+    handle.update();
+  }
+
   function changeTab(nextTab: Tab) {
     stopSpeech();
     tab = nextTab;
@@ -661,6 +838,87 @@ export function App(handle: Handle) {
               </div>
               <div class="total-count"><strong>{problems.length}</strong><span>登録済み</span></div>
             </div>
+            <section class="problem-set-manager" aria-label="問題集">
+              <div class="problem-set-heading">
+                <div>
+                  <h3>問題集</h3>
+                  <p>問題をグループにまとめて練習できます</p>
+                </div>
+                <form class="problem-set-create" mix={on("submit", (event) => void createProblemSet(event))}>
+                  <input
+                    type="text"
+                    maxlength={100}
+                    required
+                    placeholder="新しい問題集名"
+                    value={newSetName}
+                    disabled={setSavingId !== null}
+                    mix={on("input", (event) => {
+                      newSetName = event.currentTarget.value;
+                      handle.update();
+                    })}
+                  />
+                  <button
+                    type="submit"
+                    class="button button-secondary"
+                    disabled={setSavingId !== null || !newSetName.trim()}
+                  >
+                    作成
+                  </button>
+                </form>
+              </div>
+              {problemSets.length > 0 ? (
+                <div class="problem-set-list">
+                  {problemSets.map((set) => (
+                    <article class="problem-set-card" key={set.id}>
+                      <div class="problem-set-card-heading">
+                        <div>
+                          <h4>{set.name}</h4>
+                          <p>{set.problem_count}問</p>
+                        </div>
+                        <div class="problem-set-actions">
+                          <button
+                            type="button"
+                            disabled={setSavingId !== null}
+                            mix={on("click", () => void renameProblemSet(set))}
+                          >
+                            名前変更
+                          </button>
+                          <button
+                            type="button"
+                            class="delete-action"
+                            disabled={setSavingId !== null}
+                            mix={on("click", () => void deleteProblemSet(set))}
+                          >
+                            削除
+                          </button>
+                        </div>
+                      </div>
+                      {problems.length > 0 ? (
+                        <div class="problem-set-members">
+                          {problems.map((problem) => (
+                            <label key={problem.id}>
+                              <input
+                                type="checkbox"
+                                checked={set.problem_ids.includes(problem.id)}
+                                disabled={setSavingId !== null}
+                                mix={on("change", (event) =>
+                                  void updateProblemSetMembership(set, problem.id, event.currentTarget.checked),
+                                )}
+                              />
+                              <span>{problem.japanese}</span>
+                            </label>
+                          ))}
+                        </div>
+                      ) : (
+                        <p class="problem-set-empty">問題を登録するとこの問題集に追加できます。</p>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <p class="problem-set-empty">まだ問題集がありません。上の欄から作成してください。</p>
+              )}
+            </section>
             <div class="manage-grid">
               <form class="editor-card" mix={on("submit", (event) => void saveProblem(event))}>
                 <div class="editor-title">
@@ -868,6 +1126,30 @@ export function App(handle: Handle) {
               </div>
               {problems.length > 0 && (
                 <div class="practice-controls">
+                  {problemSets.length > 0 && (
+                    <div class="set-filter" role="group" aria-label="問題集で絞り込み">
+                      <span>問題集</span>
+                      <button
+                        type="button"
+                        class={selectedSetId === null ? "set-option active" : "set-option"}
+                        aria-pressed={selectedSetId === null}
+                        mix={on("click", () => selectProblemSet(null))}
+                      >
+                        すべて
+                      </button>
+                      {problemSets.map((set) => (
+                        <button
+                          type="button"
+                          key={set.id}
+                          class={selectedSetId === set.id ? "set-option active" : "set-option"}
+                          aria-pressed={selectedSetId === set.id}
+                          mix={on("click", () => selectProblemSet(set.id))}
+                        >
+                          {set.name}（{set.problem_count}）
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <div class="direction-control" role="group" aria-label="出題方向">
                     <span>出題方向</span>
                     <button
