@@ -215,6 +215,19 @@ footer a { display: inline-flex; align-items: center; gap: 6px; color: #687365; 
 footer a:hover { color: var(--green); }
 footer a:focus-visible { outline: 2px solid #9bb59a; outline-offset: 3px; border-radius: 2px; }
 footer svg { width: 16px; height: 16px; }
+.footer-links { display: flex; align-items: center; gap: 16px; }
+.legal-main { min-height: calc(100vh - 150px); padding: 48px 0 72px; }
+.legal-card { padding: 38px 42px; border: 1px solid #ebeee8; border-radius: 12px; background: #fff; }
+.legal-card h1 { margin: 0; font-family: "Noto Sans JP", sans-serif; font-size: 30px; letter-spacing: -.05em; }
+.legal-updated { margin: 8px 0 28px !important; color: #92998f; font-size: 10px !important; }
+.legal-card > p { color: #596258; font-size: 12px; line-height: 1.9; }
+.legal-card section { margin-top: 28px; }
+.legal-card h2 { margin: 0 0 10px; color: var(--ink); font-family: "Noto Sans JP", sans-serif; font-size: 16px; }
+.legal-card h3 { margin: 16px 0 6px; color: #4d5a4e; font-size: 12px; }
+.legal-card p, .legal-card li { color: #596258; font-size: 12px; line-height: 1.9; }
+.legal-card ul, .legal-card ol { margin: 8px 0 0; padding-left: 22px; }
+.legal-card code { padding: 1px 5px; border-radius: 4px; background: #f0f3ee; color: #3f5f49; }
+.legal-card section a { color: var(--green); }
 
 @media (max-width: 760px) {
   .app-shell { padding: 0 5%; }
@@ -245,6 +258,9 @@ footer svg { width: 16px; height: 16px; }
   .public-preview-banner { align-items: flex-start; flex-direction: column; padding: 18px; }
   .practice-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
   .login-card { padding: 28px 20px; }
+  .legal-main { padding: 28px 0 48px; }
+  .legal-card { padding: 26px 20px; }
+  .legal-card h1 { font-size: 24px; }
   .practice-heading h2 { font-size: 18px; }
   .practice-controls { justify-content: flex-start; flex-wrap: wrap; gap: 10px; }
   .unchecked-filter { font-size: 9px; }
@@ -253,6 +269,7 @@ footer svg { width: 16px; height: 16px; }
   .answer-panel p { font-size: 14px; }
   .card-actions { justify-content: stretch; }
   .card-actions .button { flex: 1; padding: 0 9px; gap: 8px; }
-  footer { gap: 15px; font-size: 8px; }
+  footer { gap: 15px; flex-wrap: wrap; font-size: 8px; }
+  .footer-links { gap: 10px; }
   footer span:last-child { font-size: 7px; }
 }

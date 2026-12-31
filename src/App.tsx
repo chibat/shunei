@@ -1286,6 +1286,10 @@ export function App(handle: Handle) {
       </main>
       <footer class="app-footer">
         <span>SHUNEI · 瞬間英作文 Web</span>
+        <div class="footer-links">
+          <a href="/terms" data-rmx-document>利用規約</a>
+          <a href="/privacy" data-rmx-document>プライバシーポリシー</a>
+        </div>
         <a
           href="https://github.com/chibat/shunei"
           target="_blank"
